@@ -1,0 +1,30 @@
+{"wall": "2026-12-07T12:11:45.612+01:00", "mono": 4907.36191, "kind": "write", "hex": "7b4630305244447d0d", "latin1": "{F00RDD}\r", "request": "addressed"}
+{"wall": "2026-12-07T12:11:45.633+01:00", "mono": 4907.383168, "kind": "read", "hex": "7b46303072646420", "latin1": "{F00rdd ", "request": "addressed"}
+{"wall": "2026-12-07T12:11:45.664+01:00", "mono": 4907.414396, "kind": "read", "hex": "3030313b302e323433373b4177203b3030303b2d3b", "latin1": "001;0.2437;Aw ;000;-;", "request": "addressed"}
+{"wall": "2026-12-07T12:11:45.680+01:00", "mono": 4907.430347, "kind": "read", "hex": "2032362e30383bb0433b3030303b3d3b6e633b2d2d2d2e2d203bb0433b3030", "latin1": " 26.08;°C;000;=;nc;---.- ;°C;00", "request": "addressed"}
+{"wall": "2026-12-07T12:11:45.696+01:00", "mono": 4907.446585, "kind": "read", "hex": "303b203b3030363b56332e322d313b303036313832333234343b4843322d", "latin1": "0; ;006;V3.2-1;0061823244;HC2-", "request": "addressed"}
+{"wall": "2026-12-07T12:11:45.712+01:00", "mono": 4907.462497, "kind": "read", "hex": "41572d55534220203b3030303b280d", "latin1": "AW-USB  ;000;(\r", "request": "addressed"}
+{"wall": "2026-12-07T12:11:46.013+01:00", "mono": 4907.76305, "kind": "end", "hex": "", "latin1": "", "request": "addressed"}
+{"wall": "2026-12-07T12:11:47.013+01:00", "mono": 4908.763657, "kind": "write", "hex": "7b4630305244447d0d", "latin1": "{F00RDD}\r", "request": "addressed"}
+{"wall": "2026-12-07T12:11:47.038+01:00", "mono": 4908.788414, "kind": "read", "hex": "7b46303072646420", "latin1": "{F00rdd ", "request": "addressed"}
+{"wall": "2026-12-07T12:11:47.070+01:00", "mono": 4908.82021, "kind": "read", "hex": "3030313b302e323433353b4177203b3030303b2d3b2032362e30", "latin1": "001;0.2435;Aw ;000;-; 26.0", "request": "addressed"}
+{"wall": "2026-12-07T12:11:47.086+01:00", "mono": 4908.836092, "kind": "read", "hex": "383bb0433b3030303b3d3b6e633b2d2d2d2e2d203bb0433b3030303b203b30", "latin1": "8;°C;000;=;nc;---.- ;°C;000; ;0", "request": "addressed"}
+{"wall": "2026-12-07T12:11:47.102+01:00", "mono": 4908.85184, "kind": "read", "hex": "30363b56332e322d313b303036313832333234343b4843322d41572d5553", "latin1": "06;V3.2-1;0061823244;HC2-AW-US", "request": "addressed"}
+{"wall": "2026-12-07T12:11:47.118+01:00", "mono": 4908.867951, "kind": "read", "hex": "4220203b3030303b260d", "latin1": "B  ;000;&\r", "request": "addressed"}
+{"wall": "2026-12-07T12:11:47.419+01:00", "mono": 4909.1689, "kind": "end", "hex": "", "latin1": "", "request": "addressed"}
+{"wall": "2026-12-07T12:11:48.419+01:00", "mono": 4910.169251, "kind": "write", "hex": "7b2039395244447d0d", "latin1": "{ 99RDD}\r", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:48.444+01:00", "mono": 4910.194168, "kind": "read", "hex": "7b46303072646420", "latin1": "{F00rdd ", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:48.460+01:00", "mono": 4910.210125, "kind": "read", "hex": "30", "latin1": "0", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:48.476+01:00", "mono": 4910.225779, "kind": "read", "hex": "30313b302e323433353b4177203b3030303b2d3b2032362e30383bb0433b", "latin1": "01;0.2435;Aw ;000;-; 26.08;°C;", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:48.492+01:00", "mono": 4910.242149, "kind": "read", "hex": "3030303b3d3b6e633b2d2d2d2e2d203bb0433b3030303b203b3030363b5633", "latin1": "000;=;nc;---.- ;°C;000; ;006;V3", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:48.508+01:00", "mono": 4910.257836, "kind": "read", "hex": "2e322d313b303036313832333234343b4843322d41572d55534220203b30", "latin1": ".2-1;0061823244;HC2-AW-USB  ;0", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:48.523+01:00", "mono": 4910.273622, "kind": "read", "hex": "30303b260d", "latin1": "00;&\r", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:48.824+01:00", "mono": 4910.574408, "kind": "end", "hex": "", "latin1": "", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:49.825+01:00", "mono": 4911.575098, "kind": "write", "hex": "7b2039395244447d0d", "latin1": "{ 99RDD}\r", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:49.834+01:00", "mono": 4911.58411, "kind": "read", "hex": "7b4630", "latin1": "{F0", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:49.850+01:00", "mono": 4911.599854, "kind": "read", "hex": "3072646420", "latin1": "0rdd ", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:49.865+01:00", "mono": 4911.61564, "kind": "read", "hex": "3030313b302e32", "latin1": "001;0.2", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:49.882+01:00", "mono": 4911.631848, "kind": "read", "hex": "3433323b4177203b3030303b2d3b2032362e30393bb0433b3030303b3d3b", "latin1": "432;Aw ;000;-; 26.09;°C;000;=;", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:49.898+01:00", "mono": 4911.647819, "kind": "read", "hex": "6e633b2d2d2d2e2d203bb0433b3030303b203b3030363b56332e322d313b", "latin1": "nc;---.- ;°C;000; ;006;V3.2-1;", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:49.914+01:00", "mono": 4911.663781, "kind": "read", "hex": "303036313832333234343b4843322d41572d55534220203b3030303b240d", "latin1": "0061823244;HC2-AW-USB  ;000;$\r", "request": "broadcast"}
+{"wall": "2026-12-07T12:11:50.215+01:00", "mono": 4911.964818, "kind": "end", "hex": "", "latin1": "", "request": "broadcast"}

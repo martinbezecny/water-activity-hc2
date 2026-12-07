@@ -1,0 +1,34 @@
+{
+  "schema": "water-activity-run",
+  "schema_version": 1,
+  "app_version": "0.1.0",
+  "sample_name": "Vzorek č. 3 – šťáva",
+  "started_at": "2026-12-07T13:00:00.250+01:00",
+  "elapsed_end_ms": 9500,
+  "device": {
+    "device_name": "HC2-AW-USB",
+    "probe_serial": "0061823244"
+  },
+  "method": {
+    "method_version": "linear-drift-trial-1",
+    "aw_per_minute": 0.0001,
+    "temperature_c_per_minute": 0.5,
+    "window_ms": 300000,
+    "hold_ms": 120000,
+    "gap_intervals": 3,
+    "expected_interval_ms": 1000
+  },
+  "outcome": "equilibrium_reached",
+  "first_equilibrium_index": 4,
+  "samples": [
+    { "elapsed_ms": 0, "aw": "0.7530", "temperature_c": "25.00", "humidity_raw": "0.7530", "humidity_unit": "Aw" },
+    { "elapsed_ms": 1000, "aw": "0.7531", "temperature_c": "25.01", "humidity_raw": "0.7531", "humidity_unit": "Aw" },
+    { "elapsed_ms": 2000, "aw": "0.75", "temperature_c": "25.0", "humidity_raw": "75.00", "humidity_unit": "%RH" },
+    { "elapsed_ms": 7000, "aw": "0.7530", "temperature_c": "25.00", "humidity_raw": "0.7530", "humidity_unit": "Aw" },
+    { "elapsed_ms": 8000, "aw": "0.7529", "temperature_c": "24.99", "humidity_raw": "0.7529", "humidity_unit": "Aw" }
+  ],
+  "gaps": [
+    { "start_ms": 3000, "end_ms": 7000, "cause": { "type": "disconnected", "message": "I/O error" } },
+    { "start_ms": 9000, "end_ms": null, "cause": { "type": "fault", "message": "port open, no reply from the probe" } }
+  ]
+}

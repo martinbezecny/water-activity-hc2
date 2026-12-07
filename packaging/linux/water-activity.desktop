@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Water Activity
+Comment=Record water activity with a Rotronic HC2-AW-USB probe
+Exec=water-activity
+Icon=water-activity
+Terminal=false
+Categories=Science;Education;
