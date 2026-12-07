@@ -208,8 +208,12 @@ fn an_early_stop_is_labelled_in_the_pdf() {
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
     let text = pdf_text(path.to_str().unwrap());
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The result line and the first-equilibrium row each say it. The Windows pdftotext
+    // prints all labels of the detail table before the values, so the label and its value
+    // are not checked as one string.
     assert!(flat.contains("Equilibrium not reached"), "{flat}");
-    assert!(flat.contains("First equilibrium not reached"), "{flat}");
+    assert!(flat.contains("First equilibrium"), "{flat}");
+    assert_eq!(flat.matches("not reached").count(), 2, "{flat}");
 }
 
 #[test]
@@ -539,8 +543,11 @@ fn a_changed_equilibrium_marker_is_printed_as_a_warning() {
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
     let text = pdf_text(path.to_str().unwrap());
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.split(' ').any(|word| word == "Check"), "{flat}");
     assert!(
-        flat.contains("Check Warning: the stored equilibrium does not agree with the samples, which give no equilibrium."),
+        flat.contains(
+            "Warning: the stored equilibrium does not agree with the samples, which give no equilibrium."
+        ),
         "{flat}"
     );
     assert!(flat.contains("Time (min)"), "{flat}");
