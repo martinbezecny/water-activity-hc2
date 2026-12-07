@@ -14,7 +14,9 @@ use crate::awake::{KeepAwake, NoKeepAwake};
 use crate::device::{LinkStatus, PortChoice, PortInfo, Sample, Update, Worker};
 use crate::dialogs::{DialogAnswer, DialogRequest, FileDialogs, NoDialogs};
 use crate::display::{aw_text, elapsed_text, temperature_text};
-use crate::measurement::{Phase, RecordError, Run, RunSnapshot, Session, TransitionError};
+use crate::measurement::{
+    EXPECTED_INTERVAL, Phase, RecordError, Run, RunSnapshot, Session, TransitionError,
+};
 use crate::plot::{self, PlotData, TimeWindow, Viewport, WheelSteps, Zoom};
 use crate::protocol::Reading;
 use crate::report::{self, Candidate, ReportPlan, ReportSelection, Source};
@@ -297,7 +299,11 @@ impl WaterActivityApp {
         if !self.state.is_connected() {
             return Err(TransitionError::NotConnected);
         }
-        self.start_run(Run::start_now())
+        self.start_run(Run::start(
+            self.now(),
+            chrono::Local::now().fixed_offset(),
+            EXPECTED_INTERVAL,
+        ))
     }
 
     /// Starts `run` without the connection check, for tests and development tools.

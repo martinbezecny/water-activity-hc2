@@ -124,8 +124,9 @@ fn reviewed_run() -> WaterActivityApp {
     app.apply(Update::Status(LinkStatus::Open {
         path: "/dev/ttyUSB0".to_owned(),
     }));
-    let now = Instant::now();
-    let start = now - min(50.0);
+    let start = Instant::now();
+    let now = start + min(50.0);
+    app.advance_clock(now - start);
     app.start_run(Run::start(
         start,
         Local::now().fixed_offset(),
@@ -146,7 +147,7 @@ fn reviewed_run() -> WaterActivityApp {
 }
 
 fn window_of(app: &WaterActivityApp) -> (f64, f64) {
-    bounds(app.target_window(Instant::now()))
+    bounds(app.target_window(app.now()))
 }
 
 /// A point inside the plot rectangle at scale 1, `fraction` of the way across.
@@ -173,7 +174,7 @@ fn one_notch_inside_the_plot_matches_one_button_action() {
     harness.settle(&mut by_wheel);
     scroll_at(&harness, &mut by_wheel, in_plot(&harness, 0.5), &[1.0]);
     let mut by_button = reviewed_run();
-    by_button.zoom(Zoom::In, Instant::now());
+    by_button.zoom(Zoom::In, by_button.now());
     assert_eq!(by_wheel.viewport(), by_button.viewport());
     assert_eq!(window_of(&by_wheel), (25.0, 50.0));
 
@@ -222,7 +223,7 @@ fn wheel_outside_the_plot_leaves_the_zoom_unchanged() {
 #[test]
 fn a_new_start_resets_to_full_run() {
     let mut app = reviewed_run();
-    app.zoom(Zoom::In, Instant::now());
+    app.zoom(Zoom::In, app.now());
     assert_ne!(app.viewport(), Viewport::FullRun);
     app.start_measurement().unwrap();
     assert_eq!(app.viewport(), Viewport::FullRun);
@@ -231,7 +232,7 @@ fn a_new_start_resets_to_full_run() {
 #[test]
 fn a_zoom_step_animates_the_duration_and_keeps_the_right_edge() {
     let mut app = reviewed_run();
-    let t0 = Instant::now();
+    let t0 = app.now();
     app.zoom(Zoom::In, t0);
     // The step is applied at once; only the drawn range moves.
     assert_eq!(app.viewport(), Viewport::Trailing(min(25.0)));
@@ -259,7 +260,7 @@ fn a_zoom_step_animates_the_duration_and_keeps_the_right_edge() {
 #[test]
 fn a_step_during_a_transition_continues_from_the_drawn_range() {
     let mut app = reviewed_run();
-    let t0 = Instant::now();
+    let t0 = app.now();
     app.zoom(Zoom::In, t0);
     let t1 = t0 + Duration::from_millis(100);
     let (drawn, _) = bounds(app.displayed_window(t1));
@@ -285,7 +286,7 @@ fn a_step_during_a_transition_continues_from_the_drawn_range() {
 fn a_live_full_run_has_its_left_edge_at_zero_after_the_transition() {
     let mut app = reviewed_run();
     app.start_measurement().unwrap();
-    let t0 = Instant::now();
+    let t0 = app.now();
     app.zoom(Zoom::In, t0);
     app.zoom(Zoom::Out, t0 + ZOOM_ANIMATION);
     let later = t0 + ZOOM_ANIMATION * 3;
