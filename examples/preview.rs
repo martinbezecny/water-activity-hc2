@@ -37,8 +37,9 @@ fn build(phase: &str) -> WaterActivityApp {
     app.apply(Update::Status(LinkStatus::Open {
         path: "/dev/ttyUSB0".to_owned(),
     }));
-    let now = Instant::now();
-    let start = now - Duration::from_secs(50 * 60);
+    let start = Instant::now();
+    let now = start + Duration::from_secs(50 * 60);
+    app.advance_clock(now - start);
     if phase != "idle" {
         let wall = Local::now().fixed_offset() - chrono::Duration::minutes(50);
         app.start_run(Run::start(start, wall, Duration::from_secs(1)))

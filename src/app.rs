@@ -215,6 +215,9 @@ pub struct WaterActivityApp {
     keep_awake: Box<dyn KeepAwake>,
     /// The request to keep the computer awake, held while a measurement is live.
     awake: Option<Box<dyn std::any::Any>>,
+    /// Added to the system clock. Tests move the clock forward because a Windows
+    /// `Instant` cannot go back further than the boot of the computer.
+    clock_offset: Duration,
 }
 
 impl WaterActivityApp {
@@ -242,6 +245,7 @@ impl WaterActivityApp {
             close_confirmed: false,
             keep_awake: Box::new(NoKeepAwake),
             awake: None,
+            clock_offset: Duration::ZERO,
         }
     }
 
@@ -304,6 +308,16 @@ impl WaterActivityApp {
         self.transition = None;
         self.notice = None;
         Ok(())
+    }
+
+    /// The time that the app shows: the system clock plus the test offset.
+    pub fn now(&self) -> Instant {
+        Instant::now() + self.clock_offset
+    }
+
+    /// Moves the clock of the app forward by `by`. For tests that need a run in the past.
+    pub fn advance_clock(&mut self, by: Duration) {
+        self.clock_offset += by;
     }
 
     /// Replaces the file choosers. The desktop entry point installs the native ones.
@@ -842,7 +856,7 @@ impl WaterActivityApp {
         if self.has_active_measurement() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
-        let now = Instant::now();
+        let now = self.now();
         self.poll_file_dialog();
         self.update_awake();
         if self.pending.is_some() {
@@ -1068,7 +1082,7 @@ impl WaterActivityApp {
         painter.hline(rect.x_range(), rect.bottom() - 0.5, line);
 
         let reading = self.current_reading().cloned();
-        let elapsed = self.elapsed(Instant::now());
+        let elapsed = self.elapsed(self.now());
         let status = self.status();
         let mut left = rect.left();
         for (column, fraction) in COLUMNS.iter().enumerate() {
@@ -1148,7 +1162,7 @@ impl WaterActivityApp {
                             secondary(Icon::FileText, "PDF report"),
                         );
                         if pdf.clicked() {
-                            let _ = self.request_report(Instant::now());
+                            let _ = self.request_report(self.now());
                         }
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             ui.label("Sample name");
@@ -1186,13 +1200,13 @@ impl WaterActivityApp {
             .add_enabled(self.can_report(), secondary(Icon::FileText, "PDF report"))
             .on_disabled_hover_text("Enter a sample name; at least one reading is needed");
         if pdf.clicked() {
-            let _ = self.request_report(Instant::now());
+            let _ = self.request_report(self.now());
         }
         let save = ui
             .add_enabled(self.can_save(), primary(Icon::Save, "Save measurement"))
             .on_disabled_hover_text("Enter a sample name; at least one reading is needed");
         if save.clicked() {
-            let _ = self.save_measurement(Instant::now());
+            let _ = self.save_measurement(self.now());
         }
         ui.add_space(16.0);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

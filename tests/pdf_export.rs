@@ -25,8 +25,8 @@ const LONG_NAME: &str = "Jablečná šťáva – vzorek č. 014, šarže ŘŽ-20
 
 /// A run of `minutes` at 1 Hz approaching 0.748 Aw and 23.1 °C, with a 30 s unplug at 15 min.
 fn run(minutes: u64) -> (Run, Instant) {
-    let now = Instant::now();
-    let start = now - Duration::from_secs(minutes * 60);
+    let start = Instant::now();
+    let now = start + Duration::from_secs(minutes * 60);
     let wall = DateTime::parse_from_rfc3339("2026-12-07T13:00:00+01:00").unwrap();
     let mut run = Run::start(start, wall, Duration::from_secs(1));
     for second in 0..=minutes * 60 {
@@ -292,8 +292,9 @@ fn naming_app(dialogs: &FakeDialogs) -> (WaterActivityApp, Instant) {
     app.apply(Update::Status(LinkStatus::Open {
         path: "/dev/ttyUSB0".to_owned(),
     }));
-    let now = Instant::now();
-    let start = now - Duration::from_secs(600);
+    let start = Instant::now();
+    let now = start + Duration::from_secs(600);
+    app.advance_clock(now - start);
     app.start_run(Run::start(
         start,
         Local::now().fixed_offset(),

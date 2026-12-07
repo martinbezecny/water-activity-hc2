@@ -36,8 +36,9 @@ fn open() -> Update {
 fn recording(minutes: u64, seconds: u64) -> WaterActivityApp {
     let mut app = WaterActivityApp::new();
     app.apply(open());
-    let now = Instant::now();
-    let start = now - Duration::from_secs(minutes * 60);
+    let start = Instant::now();
+    let now = start + Duration::from_secs(minutes * 60);
+    app.advance_clock(now - start);
     let wall = Local::now().fixed_offset();
     app.start_run(Run::start(start, wall, Duration::from_secs(1)))
         .unwrap();
@@ -169,11 +170,30 @@ fn status_follows_the_run() {
     assert_eq!(app.status(), Status::EquilibriumNotReached);
 }
 
+/// A Windows `Instant` cannot go back further than the boot, so a long run in a test
+/// starts now and the clock of the app moves forward.
+#[test]
+fn the_shown_elapsed_time_follows_the_clock_of_the_app() {
+    let app = recording(83, 30);
+    let elapsed = app.elapsed(app.now()).unwrap();
+    assert!(
+        (Duration::from_secs(83 * 60)..Duration::from_secs(83 * 60 + 5)).contains(&elapsed),
+        "{elapsed:?}"
+    );
+    let mut app = app;
+    let texts = Harness::new(1.0).settle(&mut app);
+    assert!(
+        has(&texts, "1:23:00") || has(&texts, "1:23:01"),
+        "{:?}",
+        names(&texts)
+    );
+}
+
 #[test]
 fn an_interrupted_signal_shows_dashes_not_old_values() {
     let mut app = recording(50, 600);
     app.apply(Update::Status(LinkStatus::Lost {
-        at: Instant::now(),
+        at: app.now(),
         path: "/dev/ttyUSB0".to_owned(),
         error: "I/O error".to_owned(),
     }));
@@ -230,7 +250,7 @@ fn the_name_field_takes_keyboard_text_with_diacritics() {
         names(&texts)
     );
     // Acquisition continued while naming.
-    app.apply(sample(Instant::now(), "0.7531", "23.06"));
+    app.apply(sample(app.now(), "0.7531", "23.06"));
     assert_eq!(app.session().run().unwrap().samples().len(), 61);
 }
 
@@ -374,7 +394,7 @@ fn a_reading_from_another_probe_is_shown_as_a_fault() {
     let mut reading = decode_frame(&REPLY[..REPLY.len() - 1]).unwrap();
     reading.probe_serial = Some("9999999999".to_owned());
     app.apply(Update::Sample(Sample {
-        at: Instant::now(),
+        at: app.now(),
         reading,
     }));
     assert_eq!(app.session().run().unwrap().samples().len(), 60);

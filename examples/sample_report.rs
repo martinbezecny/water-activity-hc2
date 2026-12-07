@@ -38,9 +38,9 @@ fn main() {
         return;
     }
     let early = option.as_deref() == Some("early");
-    let now = Instant::now();
     let minutes = if early { 12 } else { 50 };
-    let start = now - Duration::from_secs(minutes * 60);
+    let start = Instant::now();
+    let now = start + Duration::from_secs(minutes * 60);
     let wall = Local::now().fixed_offset() - chrono::Duration::minutes(minutes as i64);
     let mut run = Run::start(start, wall, Duration::from_secs(1));
     for second in 0..=minutes * 60 {

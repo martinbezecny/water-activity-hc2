@@ -160,8 +160,9 @@ fn naming_with_drift() -> (WaterActivityApp, Instant) {
     app.apply(Update::Status(LinkStatus::Open {
         path: "/dev/ttyUSB0".to_owned(),
     }));
-    let now = Instant::now();
-    let start = now - Duration::from_secs(610);
+    let start = Instant::now();
+    let now = start + Duration::from_secs(610);
+    app.advance_clock(now - start);
     app.start_run(Run::start(
         start,
         Local::now().fixed_offset(),
