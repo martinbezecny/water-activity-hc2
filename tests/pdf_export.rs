@@ -124,6 +124,11 @@ fn run_tool(name: &str, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// The text of a PDF. Without `-enc`, pdftotext on the Windows CI runner writes Latin-1.
+fn pdf_text(file: &str) -> String {
+    run_tool("pdftotext", &["-enc", "UTF-8", file, "-"])
+}
+
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
@@ -158,7 +163,7 @@ fn poppler_reads_page_size_text_and_renders_the_page() {
     let info = run_tool("pdfinfo", &[file]);
     assert!(info.contains("Pages:           1"), "{info}");
     assert!(info.contains("595.276 x 841.89 pts (A4)"), "{info}");
-    let text = run_tool("pdftotext", &[file, "-"]);
+    let text = pdf_text(file);
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     for expected in [
         LONG_NAME,
@@ -201,7 +206,7 @@ fn an_early_stop_is_labelled_in_the_pdf() {
         water_activity::report::Outcome::EquilibriumNotReached
     );
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
-    let text = run_tool("pdftotext", &[path.to_str().unwrap(), "-"]);
+    let text = pdf_text(path.to_str().unwrap());
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("Equilibrium not reached"), "{flat}");
     assert!(flat.contains("First equilibrium not reached"), "{flat}");
@@ -228,7 +233,7 @@ fn the_report_prints_the_saved_criteria_without_rounding() {
     let dir = TempDir::new("criteria");
     let path = dir.join("criteria.pdf");
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
-    let text = run_tool("pdftotext", &[path.to_str().unwrap(), "-"]);
+    let text = pdf_text(path.to_str().unwrap());
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("over 90 s with a 1 s hold"), "{flat}");
     assert!(
@@ -240,7 +245,7 @@ fn the_report_prints_the_saved_criteria_without_rounding() {
     let path = dir.join("defaults.pdf");
     let selected = selection(10, "Defaults", Source::AtReportRequest);
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
-    let text = run_tool("pdftotext", &[path.to_str().unwrap(), "-"]);
+    let text = pdf_text(path.to_str().unwrap());
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("over 5 min with a 2 min hold"), "{flat}");
     assert!(
@@ -259,7 +264,7 @@ fn the_equilibrium_choice_is_printed_with_its_time() {
     let selected = selection(50, "Choice", Source::AtEquilibrium);
     assert_eq!(selected.reading.source, Source::AtEquilibrium);
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
-    let text = run_tool("pdftotext", &[path.to_str().unwrap(), "-"]);
+    let text = pdf_text(path.to_str().unwrap());
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let expected = format!(
         "Reading used: at equilibrium, {} elapsed.",
@@ -507,7 +512,7 @@ fn a_name_that_leaves_no_room_for_the_graph_is_refused() {
     let path = dir.join("long.pdf");
     let selected = selection(10, &name(words), Source::AtReportRequest);
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
-    let text = run_tool("pdftotext", &[path.to_str().unwrap(), "-"]);
+    let text = pdf_text(path.to_str().unwrap());
     assert!(text.contains("Time (min)"), "{text}");
 }
 
@@ -532,7 +537,7 @@ fn a_changed_equilibrium_marker_is_printed_as_a_warning() {
     let dir = TempDir::new("marker-warning");
     let path = dir.join("warning.pdf");
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
-    let text = run_tool("pdftotext", &[path.to_str().unwrap(), "-"]);
+    let text = pdf_text(path.to_str().unwrap());
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         flat.contains("Check Warning: the stored equilibrium does not agree with the samples, which give no equilibrium."),
@@ -543,6 +548,6 @@ fn a_changed_equilibrium_marker_is_printed_as_a_warning() {
     selected.snapshot.marker_check = water_activity::measurement::MarkerCheck::Confirmed;
     assert!(recomputed.is_some());
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
-    let text = run_tool("pdftotext", &[path.to_str().unwrap(), "-"]);
+    let text = pdf_text(path.to_str().unwrap());
     assert!(!text.contains("Warning"), "{text}");
 }
