@@ -29,11 +29,19 @@ pub fn elapsed_text(elapsed: Duration) -> String {
     }
 }
 
-/// The warning for a file whose samples do not support its stored equilibrium.
-/// `None` when there is nothing to warn about.
+/// The warning for a file whose samples do not support its stored equilibrium, or whose
+/// equilibrium was not checked. `None` when there is nothing to warn about.
 pub fn marker_warning(check: MarkerCheck) -> Option<String> {
-    let MarkerCheck::Differs(recomputed) = check else {
-        return None;
+    let recomputed = match check {
+        MarkerCheck::Confirmed => return None,
+        MarkerCheck::Unchecked => {
+            return Some(
+                "The equilibrium was not checked: the file uses a method version that this \
+                 program does not have."
+                    .to_owned(),
+            );
+        }
+        MarkerCheck::Differs(recomputed) => recomputed,
     };
     let result = recomputed.map_or("no equilibrium".to_owned(), |e| {
         format!("equilibrium at {}", elapsed_text(e.elapsed))

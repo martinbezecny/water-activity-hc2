@@ -51,7 +51,7 @@ The script builds with `cargo zigbuild` against glibc 2.31 (Debian 11, Ubuntu 20
 packaging/release.sh
 ```
 
-The script builds both release binaries with local paths remapped (so the binaries do not contain the build machine's user name or folders) and writes `target/release-files/` with `water-activity-windows-x86_64.exe`, `water-activity-linux-x86_64.AppImage` and `SHA256SUMS.txt`. These file names are the ones the README download links expect in each GitHub release.
+The script builds both release binaries with local paths remapped (so the binaries do not contain the build machine's user name or folders) and writes `target/release-files/` with `water-activity-windows-x86_64.exe`, `water-activity-linux-x86_64.AppImage` and `SHA256SUMS.txt`. The script stops with an error if a binary contains the path of your home directory. These file names are the ones the README download links expect in each GitHub release.
 
 ## Development tools
 
@@ -72,6 +72,9 @@ cargo run --example sample_report -- out.pdf      # PDF of a synthetic run; or: 
 | `src/equilibrium.rs` | Drift fit and first-equilibrium detection |
 | `src/plot.rs` | Axes, ticks, gap segments, zoom and the plot drawing |
 | `src/report.rs`, `src/pdf.rs` | Report reading choice and the A4 PDF |
+| `src/recovery.rs` | The recovery file of a live run and its replay |
+| `src/clock.rs`, `src/awake.rs` | The suspended time, the sleep inhibitor |
+| `src/crash.rs` | The log file for panics and warnings |
 | `src/storage.rs` | JSON files ([format](docs/FILE-FORMAT.md)) and safe file writing |
 | `src/app.rs`, `src/style.rs`, `src/display.rs`, `src/dialogs.rs` | The window, its style, value formatting, file choosers |
 | `assets/` | Bundled Lucide icons and Noto Sans fonts with their licenses |

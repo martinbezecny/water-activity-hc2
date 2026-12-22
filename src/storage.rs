@@ -1,4 +1,4 @@
-//! Saved runs: JSON schema version 1 (`tests/fixtures/run-v1/README.md`).
+//! Saved runs: JSON schema versions 1 and 2 (`docs/FILE-FORMAT.md`).
 
 use std::fmt;
 use std::time::Duration;
@@ -7,11 +7,24 @@ use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::equilibrium::{Criteria, Equilibrium, METHOD_VERSION, recompute};
-use crate::measurement::{Gap, GapCause, MARKER_TOLERANCE, MarkerCheck, RunSample, RunSnapshot};
+use crate::measurement::{
+    Gap, GapCause, MARKER_TOLERANCE, MarkerCheck, RunSample, RunSnapshot, longest_interval,
+};
 use crate::protocol::{Decimal, RawValue, Reading};
 
 pub const SCHEMA: &str = "water-activity-run";
-pub const SCHEMA_VERSION: u64 = 1;
+/// The newest version that this program reads and writes.
+pub const SCHEMA_VERSION: u64 = 2;
+/// Version 2 adds the gap cause `suspended`. A run without such a gap is written as
+/// version 1, so that program version 1.0.0 can open it.
+const FIRST_VERSION: u64 = 1;
+
+/// Upper limits of the method values. They are far above any useful setting and keep
+/// the calculations with them in range.
+const MAX_METHOD_MS: u64 = 24 * 60 * 60 * 1000;
+const MAX_GAP_INTERVALS: u32 = 1000;
+/// Longest accepted run: 10 years.
+const MAX_ELAPSED_MS: u64 = 3650 * MAX_METHOD_MS;
 
 const OUTCOME_REACHED: &str = "equilibrium_reached";
 const OUTCOME_NOT_REACHED: &str = "equilibrium_not_reached";
@@ -26,6 +39,8 @@ pub enum StorageError {
     UnsupportedVersion(u64),
     /// The fields contradict each other or hold impossible values.
     Invalid(String),
+    /// The file cannot be read from the disk.
+    Io(std::io::Error),
 }
 
 impl fmt::Display for StorageError {
@@ -36,9 +51,10 @@ impl fmt::Display for StorageError {
             Self::UnsupportedVersion(found) => write!(
                 f,
                 "the file uses run format version {found}, written by a newer program; \
-                 this program reads version {SCHEMA_VERSION}"
+                 this program reads versions up to {SCHEMA_VERSION}"
             ),
             Self::Invalid(reason) => write!(f, "the run file is damaged: {reason}"),
+            Self::Io(e) => write!(f, "the file cannot be read: {e}"),
         }
     }
 }
@@ -102,9 +118,15 @@ struct GapV1 {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum CauseV1 {
-    Fault { message: String },
-    Disconnected { message: String },
+    Fault {
+        message: String,
+    },
+    Disconnected {
+        message: String,
+    },
     MissedSamples,
+    /// Since version 2.
+    Suspended,
 }
 
 /// Only the fields that decide how to read the rest.
@@ -130,9 +152,14 @@ fn canonical_unit(unit: &str) -> String {
 
 /// Serializes a snapshot. Times are stored in whole milliseconds, rounded down.
 pub fn to_json(snapshot: &RunSnapshot) -> String {
+    let suspended = |g: &Gap| g.cause == GapCause::Suspended;
     let file = FileV1 {
         schema: SCHEMA.to_owned(),
-        schema_version: SCHEMA_VERSION,
+        schema_version: if snapshot.gaps.iter().any(suspended) {
+            SCHEMA_VERSION
+        } else {
+            FIRST_VERSION
+        },
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
         sample_name: snapshot.name.clone(),
         started_at: snapshot.started_wall.to_rfc3339(),
@@ -182,6 +209,7 @@ pub fn to_json(snapshot: &RunSnapshot) -> String {
                         message: message.clone(),
                     },
                     GapCause::MissedSamples => CauseV1::MissedSamples,
+                    GapCause::Suspended => CauseV1::Suspended,
                 },
             })
             .collect(),
@@ -198,7 +226,7 @@ pub fn from_json(text: &str) -> Result<RunSnapshot, StorageError> {
         return Err(StorageError::NotARunFile);
     }
     match header.schema_version {
-        Some(SCHEMA_VERSION) => {}
+        Some(FIRST_VERSION..=SCHEMA_VERSION) => {}
         Some(found) if found > SCHEMA_VERSION => {
             return Err(StorageError::UnsupportedVersion(found));
         }
@@ -218,6 +246,9 @@ fn validate(file: FileV1) -> Result<RunSnapshot, StorageError> {
     }
     let started_wall = DateTime::parse_from_rfc3339(&file.started_at)
         .map_err(|e| invalid(format!("started_at {:?}: {e}", file.started_at)))?;
+    if file.elapsed_end_ms > MAX_ELAPSED_MS {
+        return Err(invalid("elapsed_end_ms is too large"));
+    }
     let end = Duration::from_millis(file.elapsed_end_ms);
 
     let m = &file.method;
@@ -232,6 +263,13 @@ fn validate(file: FileV1) -> Result<RunSnapshot, StorageError> {
         return Err(invalid(
             "the method settings are incomplete or not positive",
         ));
+    }
+    if [m.window_ms, m.hold_ms, m.expected_interval_ms]
+        .iter()
+        .any(|&ms| ms > MAX_METHOD_MS)
+        || m.gap_intervals > MAX_GAP_INTERVALS
+    {
+        return Err(invalid("the method settings are too large"));
     }
     let criteria = Criteria {
         aw_per_minute: m.aw_per_minute,
@@ -314,6 +352,11 @@ fn validate(file: FileV1) -> Result<RunSnapshot, StorageError> {
         if !ordered || (g.end_ms.is_none() && i + 1 != file.gaps.len()) {
             return Err(invalid(format!("gap {i} has impossible times")));
         }
+        if matches!(g.cause, CauseV1::Suspended) && file.schema_version < 2 {
+            return Err(invalid(format!(
+                "gap {i} has a cause that version 1 does not have"
+            )));
+        }
         previous_end = g.end_ms.unwrap_or(g.start_ms);
         gaps.push(Gap {
             start: Duration::from_millis(g.start_ms),
@@ -322,6 +365,7 @@ fn validate(file: FileV1) -> Result<RunSnapshot, StorageError> {
                 CauseV1::Fault { message } => GapCause::Fault(message.clone()),
                 CauseV1::Disconnected { message } => GapCause::Disconnected(message.clone()),
                 CauseV1::MissedSamples => GapCause::MissedSamples,
+                CauseV1::Suspended => GapCause::Suspended,
             },
         });
     }
@@ -356,6 +400,7 @@ fn validate(file: FileV1) -> Result<RunSnapshot, StorageError> {
     let marker_check = check_marker(
         &file.method.method_version,
         criteria,
+        Duration::from_millis(file.method.expected_interval_ms),
         &samples,
         &gaps,
         first_equilibrium,
@@ -378,10 +423,12 @@ fn validate(file: FileV1) -> Result<RunSnapshot, StorageError> {
 }
 
 /// Runs the detector over the samples of a file and compares its result with the
-/// stored marker. A gap restarts qualification at the sample where it ends.
+/// stored marker. A gap restarts qualification at the sample where it ends. As in a live
+/// run, an interval that is too long is a gap, also if the file has no record of it.
 fn check_marker(
     method_version: &str,
     criteria: Criteria,
+    expected_interval: Duration,
     samples: &[RunSample],
     gaps: &[Gap],
     stored: Option<Equilibrium>,
@@ -390,8 +437,12 @@ fn check_marker(
         return MarkerCheck::Unchecked;
     }
     let mut ends = gaps.iter().filter_map(|g| g.end).peekable();
+    let longest = longest_interval(expected_interval, criteria.gap_intervals);
+    let mut previous = Duration::ZERO;
     let points = samples.iter().map(|s| {
-        let mut after_gap = false;
+        // Whole milliseconds, rounded down, never make a permitted interval too long.
+        let mut after_gap = s.elapsed - previous > longest;
+        previous = s.elapsed;
         while ends.next_if(|&end| end <= s.elapsed).is_some() {
             after_gap = true;
         }
@@ -423,8 +474,8 @@ pub fn save_file(path: &std::path::Path, snapshot: &RunSnapshot) -> std::io::Res
 
 /// Writes `bytes` to `path` through a flushed sibling temporary file that is renamed
 /// over the destination. On any error the destination is unchanged. On Unix the new
-/// file keeps the permissions of the file it replaces, and the directory is flushed
-/// after the rename.
+/// file keeps the permissions of the file it replaces if the file system supports it,
+/// and the directory is flushed after the rename.
 ///
 /// The temporary file is new: an existing entry with its name is never opened, and
 /// only the file this call created is removed after an error. Its short name does not
@@ -457,7 +508,8 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
     let result = (|| {
         #[cfg(unix)]
         if let Ok(existing) = std::fs::metadata(path) {
-            file.set_permissions(existing.permissions())?;
+            // Some file systems refuse the change. The content is more important.
+            let _ = file.set_permissions(existing.permissions());
         }
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -475,7 +527,7 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 /// Flushes the directory entry of `path` to disk, so a power loss after the call does
 /// not lose a new or renamed file. Unix only. An error is ignored: the file is
 /// already written, and some file systems do not support a directory flush.
-fn sync_directory(path: &std::path::Path) {
+pub(crate) fn sync_directory(path: &std::path::Path) {
     #[cfg(unix)]
     {
         let directory = match path.parent() {
@@ -549,8 +601,12 @@ impl Destination {
 /// A path whose extension is not `extension` (compared without case) gets
 /// `.extension` appended: `Batch 1.5` becomes `Batch 1.5.json`. The chooser did not
 /// confirm the replacement of a file at that new path, so an existing file there is
-/// an error of kind `AlreadyExists`, and [`Destination::write`] never replaces it.
-pub fn destination(chosen: &std::path::Path, extension: &str) -> std::io::Result<Destination> {
+/// an error of kind `AlreadyExists`, and [`Destination::write`] never replaces it. The
+/// error comes with that new path.
+pub fn destination(
+    chosen: &std::path::Path,
+    extension: &str,
+) -> Result<Destination, (std::path::PathBuf, std::io::Error)> {
     if chosen
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(extension))
@@ -565,7 +621,7 @@ pub fn destination(chosen: &std::path::Path, extension: &str) -> std::io::Result
     path.push(extension);
     let path = std::path::PathBuf::from(path);
     if std::fs::symlink_metadata(&path).is_ok() {
-        return Err(exists_error());
+        return Err((path, exists_error()));
     }
     Ok(Destination {
         path,
@@ -575,8 +631,8 @@ pub fn destination(chosen: &std::path::Path, extension: &str) -> std::io::Result
 
 /// Reads and validates the run file at `path`.
 pub fn open_file(path: &std::path::Path) -> Result<RunSnapshot, StorageError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| StorageError::Invalid(format!("cannot read {}: {e}", path.display())))?;
+    let bytes = std::fs::read(path).map_err(StorageError::Io)?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid("the text is not UTF-8"))?;
     from_json(&text)
 }
 

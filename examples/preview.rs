@@ -27,12 +27,13 @@ fn sample(at: Instant, minutes: f64) -> Update {
     Update::Sample(Sample { at, reading })
 }
 
-fn build(phase: &str) -> WaterActivityApp {
+/// The app and the start of its synthetic curve.
+fn build(phase: &str) -> (WaterActivityApp, Option<Instant>) {
     let mut app = WaterActivityApp::new();
     app.set_dialogs(Box::new(water_activity::dialogs::NativeDialogs));
     if phase == "disconnected" {
         app.apply(Update::Status(LinkStatus::NoPort));
-        return app;
+        return (app, None);
     }
     app.apply(Update::Status(LinkStatus::Open {
         path: "/dev/ttyUSB0".to_owned(),
@@ -60,17 +61,31 @@ fn build(phase: &str) -> WaterActivityApp {
         let session = app.session_mut();
         let saved = session.begin_save(now).unwrap();
         session.save_succeeded(saved).unwrap();
+        return (app, None);
     }
-    app
+    (app, Some(start))
 }
 
 struct Preview {
     app: WaterActivityApp,
+    /// Start of the synthetic curve. `None` without a probe or in review.
+    live_since: Option<Instant>,
+    /// Whole seconds since `live_since` at the last sample.
+    last_second: u64,
     pointer: Option<egui::Pos2>,
 }
 
 impl eframe::App for Preview {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // The app shows a dash for an old reading, so the synthetic probe continues.
+        if let Some(start) = self.live_since {
+            let elapsed = self.app.now().saturating_duration_since(start);
+            if elapsed.as_secs() > self.last_second {
+                self.last_second = elapsed.as_secs();
+                let minutes = elapsed.as_secs_f64() / 60.0;
+                self.app.apply(sample(start + elapsed, minutes));
+            }
+        }
         self.app.show(ui);
     }
 
@@ -89,7 +104,7 @@ fn main() -> eframe::Result {
         let (x, y) = p.split_once(',').expect("X,Y");
         egui::pos2(x.parse().expect("X"), y.parse().expect("Y"))
     });
-    let app = build(&phase);
+    let (app, live_since) = build(&phase);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("{APP_TITLE} preview"))
@@ -101,7 +116,12 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_zoom_factor(zoom);
-            Ok(Box::new(Preview { app, pointer }))
+            Ok(Box::new(Preview {
+                app,
+                live_since,
+                last_second: 50 * 60,
+                pointer,
+            }))
         }),
     )
 }

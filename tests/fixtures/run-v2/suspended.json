@@ -1,0 +1,32 @@
+{
+  "schema": "water-activity-run",
+  "schema_version": 2,
+  "app_version": "1.1.0",
+  "sample_name": "Lid closed for one hour",
+  "started_at": "2026-12-22T13:00:00+01:00",
+  "elapsed_end_ms": 3603500,
+  "device": {
+    "device_name": "HC2-AW-USB",
+    "probe_serial": "0061823244"
+  },
+  "method": {
+    "method_version": "linear-drift-trial-1",
+    "aw_per_minute": 0.0001,
+    "temperature_c_per_minute": 0.5,
+    "window_ms": 300000,
+    "hold_ms": 120000,
+    "gap_intervals": 3,
+    "expected_interval_ms": 1000
+  },
+  "outcome": "equilibrium_not_reached",
+  "first_equilibrium_index": null,
+  "samples": [
+    { "elapsed_ms": 0, "aw": "0.7530", "temperature_c": "25.00", "humidity_raw": "0.7530", "humidity_unit": "Aw" },
+    { "elapsed_ms": 1000, "aw": "0.7531", "temperature_c": "25.01", "humidity_raw": "0.7531", "humidity_unit": "Aw" },
+    { "elapsed_ms": 3602000, "aw": "0.7490", "temperature_c": "24.80", "humidity_raw": "0.7490", "humidity_unit": "Aw" },
+    { "elapsed_ms": 3603000, "aw": "0.7490", "temperature_c": "24.80", "humidity_raw": "0.7490", "humidity_unit": "Aw" }
+  ],
+  "gaps": [
+    { "start_ms": 1000, "end_ms": 3602000, "cause": { "type": "suspended" } }
+  ]
+}

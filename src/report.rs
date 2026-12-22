@@ -4,7 +4,9 @@
 
 use std::time::Duration;
 
-use crate::display::{AW_SCREEN_DIGITS, TEMPERATURE_SCREEN_DIGITS, aw_text, temperature_text};
+use crate::display::{
+    AW_SCREEN_DIGITS, TEMPERATURE_SCREEN_DIGITS, aw_text, elapsed_text, temperature_text,
+};
 use crate::measurement::RunSnapshot;
 use crate::protocol::Decimal;
 
@@ -29,15 +31,30 @@ impl Source {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
+    /// The report uses the reading at equilibrium.
     EquilibriumReached,
+    /// The run reached equilibrium, but the report uses a later reading, which can be
+    /// far from equilibrium.
+    LaterReading {
+        equilibrium: Duration,
+        reading: Duration,
+    },
     EquilibriumNotReached,
 }
 
 impl Outcome {
-    pub fn label(self) -> &'static str {
+    pub fn text(self) -> String {
         match self {
-            Outcome::EquilibriumReached => "Equilibrium reached",
-            Outcome::EquilibriumNotReached => "Equilibrium not reached",
+            Outcome::EquilibriumReached => "Equilibrium reached".to_owned(),
+            Outcome::LaterReading {
+                equilibrium,
+                reading,
+            } => format!(
+                "Equilibrium reached at {}, reading taken at {}",
+                elapsed_text(equilibrium),
+                elapsed_text(reading)
+            ),
+            Outcome::EquilibriumNotReached => "Equilibrium not reached".to_owned(),
         }
     }
 }
@@ -134,10 +151,18 @@ fn plan_with(snapshot: RunSnapshot, latest: Source) -> Option<ReportPlan> {
 
 /// The confirmed choice from the dialog.
 pub fn choose(snapshot: RunSnapshot, chosen: Candidate) -> ReportSelection {
+    let outcome = match (snapshot.first_equilibrium, chosen.source) {
+        (None, _) => Outcome::EquilibriumNotReached,
+        (Some(_), Source::AtEquilibrium) => Outcome::EquilibriumReached,
+        (Some(marker), Source::AtReportRequest | Source::AtEndOfRun) => Outcome::LaterReading {
+            equilibrium: marker.elapsed,
+            reading: chosen.elapsed,
+        },
+    };
     ReportSelection {
         snapshot,
         reading: chosen,
-        outcome: Outcome::EquilibriumReached,
+        outcome,
     }
 }
 

@@ -213,6 +213,9 @@ struct SerialLink(Box<dyn SerialPort>);
 
 impl Link for SerialLink {
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        // `receive` leaves the time that remained of the last wait, which can be 0. On
+        // Windows the timeout of the port also applies to writes, where 0 means none.
+        self.0.set_timeout(REPLY_TIMEOUT)?;
         self.0.write_all(bytes)?;
         self.0.flush()
     }
@@ -432,6 +435,41 @@ pub enum Update {
         at: Instant,
         error: String,
     },
+    /// The computer was suspended before `at` and after the update before this one.
+    /// `total` is the new value of [`crate::clock::suspended_total`].
+    Suspended {
+        at: Instant,
+        total: Duration,
+    },
+}
+
+/// A shorter suspended time is not reported. It is less than one polling interval.
+pub const MIN_SUSPEND: Duration = Duration::from_secs(1);
+
+type SuspendClock = Box<dyn FnMut() -> Duration + Send>;
+
+/// Reports an increase of the suspended time.
+struct SuspendWatch {
+    clock: SuspendClock,
+    reported: Duration,
+}
+
+impl SuspendWatch {
+    fn new(mut clock: SuspendClock) -> Self {
+        let reported = clock();
+        Self { clock, reported }
+    }
+
+    fn check(&mut self, send: &dyn Fn(Update)) {
+        let total = (self.clock)();
+        if total.saturating_sub(self.reported) >= MIN_SUSPEND {
+            self.reported = total;
+            send(Update::Suspended {
+                at: Instant::now(),
+                total,
+            });
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,6 +532,18 @@ impl Worker {
         config: WorkerConfig,
         notify: Box<dyn Fn() + Send>,
     ) -> Self {
+        let clock = Box::new(crate::clock::suspended_total);
+        Self::spawn_with_clock(choice, access, config, notify, clock)
+    }
+
+    /// [`Worker::spawn`] with a replaced suspend clock, for tests.
+    pub fn spawn_with_clock(
+        choice: PortChoice,
+        access: PortAccess,
+        config: WorkerConfig,
+        notify: Box<dyn Fn() + Send>,
+        clock: Box<dyn FnMut() -> Duration + Send>,
+    ) -> Self {
         let (commands, command_rx) = mpsc::channel();
         let (update_tx, updates) = mpsc::channel();
         let thread = thread::Builder::new()
@@ -504,7 +554,8 @@ impl Worker {
                         notify();
                     }
                 };
-                run(choice, access, config, &command_rx, &send);
+                let suspend = SuspendWatch::new(clock);
+                run(choice, access, config, &command_rx, &send, suspend);
             })
             .expect("spawn the probe thread");
         Self {
@@ -517,6 +568,14 @@ impl Worker {
     /// Closes the current port and uses `choice` from the next attempt.
     pub fn select(&self, choice: PortChoice) {
         let _ = self.commands.send(Command::Select(choice));
+    }
+
+    /// True if the thread ended without a request, for example after a panic. Updates
+    /// that it sent before can still be in the queue.
+    pub fn has_stopped(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_none_or(thread::JoinHandle::is_finished)
     }
 
     /// Returns the updates received so far without waiting.
@@ -576,9 +635,12 @@ fn run(
     config: WorkerConfig,
     commands: &mpsc::Receiver<Command>,
     send: &dyn Fn(Update),
+    mut suspend: SuspendWatch,
 ) {
     let mut connection: Option<(String, Connection)> = None;
     loop {
+        // Before the time of the next update is read, so the updates stay in order.
+        suspend.check(send);
         let started = Instant::now();
         let next = match connection.as_mut() {
             None => {
@@ -589,7 +651,9 @@ fn run(
                 started + config.retry_interval
             }
             Some((path, conn)) => {
-                match conn.read_sample() {
+                let result = conn.read_sample();
+                suspend.check(send);
+                match result {
                     Ok(reading) => send(Update::Sample(Sample {
                         at: Instant::now(),
                         reading,

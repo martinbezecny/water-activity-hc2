@@ -1,4 +1,4 @@
-//! Run files, schema version 1: the checked-in fixture, round trips and rejection.
+//! Run files, schema versions 1 and 2: the checked-in fixture, round trips and rejection.
 //!
 //! Readings come from the captured reply with synthetic values and times.
 
@@ -196,15 +196,15 @@ fn reason(text: &str) -> String {
 
 #[test]
 fn a_newer_version_is_rejected_with_an_explanation() {
-    let text = edited(|v| v["schema_version"] = json!(2));
+    let text = edited(|v| v["schema_version"] = json!(3));
     let error = from_json(&text).unwrap_err();
     assert!(
-        matches!(error, StorageError::UnsupportedVersion(2)),
+        matches!(error, StorageError::UnsupportedVersion(3)),
         "{error:?}"
     );
     let message = error.to_string();
     assert!(
-        message.contains("version 2") && message.contains("reads version 1"),
+        message.contains("version 3") && message.contains("reads versions up to 2"),
         "{message}"
     );
 }
@@ -315,6 +315,30 @@ fn impossible_values_are_rejected() {
         (
             "method",
             Box::new(|v| v["method"]["expected_interval_ms"] = json!(0)),
+        ),
+        (
+            "too large",
+            Box::new(|v| {
+                v["method"]["expected_interval_ms"] = json!(u64::MAX);
+                v["method"]["gap_intervals"] = json!(u32::MAX);
+            }),
+        ),
+        (
+            "too large",
+            Box::new(|v| v["method"]["gap_intervals"] = json!(1001)),
+        ),
+        (
+            "too large",
+            Box::new(|v| v["method"]["window_ms"] = json!(86_400_001)),
+        ),
+        (
+            "elapsed_end_ms is too large",
+            Box::new(|v| v["elapsed_end_ms"] = json!(u64::MAX)),
+        ),
+        // Version 1 has no gap for a suspend.
+        (
+            "gap 0 has a cause that version 1 does not have",
+            Box::new(|v| v["gaps"][0]["cause"] = json!({ "type": "suspended" })),
         ),
     ];
     for (expected, change) in cases {
@@ -537,4 +561,91 @@ fn the_stored_equilibrium_is_checked_against_the_samples() {
         from_json(&other).unwrap().marker_check,
         MarkerCheck::Unchecked
     );
+}
+
+#[test]
+fn only_a_run_with_a_suspend_is_written_as_version_2() {
+    let mut saved = from_json(FIXTURE).unwrap();
+    assert!(to_json(&saved).contains("\"schema_version\": 1"));
+
+    saved.gaps[0].cause = GapCause::Suspended;
+    let text = to_json(&saved);
+    assert!(text.contains("\"schema_version\": 2"), "{text}");
+    assert!(text.contains("\"type\": \"suspended\""), "{text}");
+    assert_eq!(from_json(&text).unwrap(), saved);
+}
+
+#[test]
+fn the_v2_fixture_reads_with_its_suspend() {
+    let run = from_json(include_str!("fixtures/run-v2/suspended.json")).unwrap();
+    assert_eq!(run.samples.len(), 4);
+    assert_eq!(
+        run.gaps,
+        [Gap {
+            start: ms(1000),
+            end: Some(ms(3_602_000)),
+            cause: GapCause::Suspended,
+        }]
+    );
+    let written: Value = serde_json::from_str(&to_json(&run)).unwrap();
+    assert_eq!(written["schema_version"], json!(2));
+}
+
+/// A live detector restarts at a gap, so a file cannot hide one from the check.
+#[test]
+fn a_removed_gap_record_does_not_confirm_an_earlier_marker() {
+    use water_activity::measurement::MarkerCheck;
+    let start = Instant::now();
+    let wall = DateTime::parse_from_rfc3339("2026-12-07T14:00:00+01:00").unwrap();
+    let mut run = Run::start(start, wall, Duration::from_secs(1));
+    let reading = decode_frame(&REPLY[..REPLY.len() - 1]).unwrap();
+    for s in (0..200u64).chain(300..900) {
+        run.record(&Update::Sample(Sample {
+            at: start + Duration::from_secs(s),
+            reading: reading.clone(),
+        }))
+        .unwrap();
+    }
+    let saved = run.snapshot("Gap", start + Duration::from_secs(900));
+    let marker = saved.first_equilibrium.unwrap();
+    assert_eq!(marker.elapsed, Duration::from_secs(720));
+    let mut value: Value = serde_json::from_str(&to_json(&saved)).unwrap();
+    assert_eq!(
+        from_json(&value.to_string()).unwrap().marker_check,
+        MarkerCheck::Confirmed
+    );
+
+    value["gaps"] = json!([]);
+    // The sample at 420 s: 200 samples before the gap, then 120.
+    value["first_equilibrium_index"] = json!(320);
+    let edited = from_json(&value.to_string()).unwrap();
+    assert_eq!(
+        edited.first_equilibrium.unwrap().elapsed,
+        Duration::from_secs(420)
+    );
+    assert_eq!(edited.marker_check, MarkerCheck::Differs(Some(marker)));
+}
+
+#[test]
+fn an_unchecked_marker_gives_a_warning() {
+    use water_activity::display::marker_warning;
+    let other = FIXTURE.replace(METHOD_VERSION, "another-method-2");
+    let run = from_json(&other).unwrap();
+    let warning = marker_warning(run.marker_check).unwrap();
+    assert!(
+        warning.starts_with("The equilibrium was not checked"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_not_called_damaged() {
+    let dir = scratch_dir("absent");
+    let error = water_activity::storage::open_file(&dir.join("absent.json")).unwrap_err();
+    assert!(matches!(error, StorageError::Io(_)), "{error:?}");
+    assert!(!error.to_string().contains("damaged"), "{error}");
+    std::fs::write(dir.join("latin1.json"), b"{\"a\": \"\xb0\"}").unwrap();
+    let error = water_activity::storage::open_file(&dir.join("latin1.json")).unwrap_err();
+    assert!(error.to_string().contains("not UTF-8"), "{error}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -3687,12 +3687,14 @@ dependencies = [
 
 [[package]]
 name = "water-activity"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "eframe",
  "egui_extras",
+ "libc",
  "libloading",
+ "log",
  "miniz_oxide 0.8.9",
  "pdf-writer",
  "rfd",

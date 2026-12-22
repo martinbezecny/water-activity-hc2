@@ -80,6 +80,28 @@ impl Harness {
             .is_some_and(|v| v.commands.contains(&egui::ViewportCommand::CancelClose))
     }
 
+    /// The painted texts as the operator sees them: a truncated text ends with "…".
+    pub fn painted_rows(&self, app: &mut WaterActivityApp) -> Vec<String> {
+        let output = self.ctx.run_ui(self.input(Vec::new()), |ui| app.show(ui));
+        let mut rows = Vec::new();
+        for clipped in &output.shapes {
+            collect_rows(&clipped.shape, &mut rows);
+        }
+        rows
+    }
+
+    /// The accessibility names of the radio buttons. Needs `ctx.enable_accesskit()`.
+    pub fn radio_names(&self, app: &mut WaterActivityApp) -> Vec<String> {
+        let output = self.ctx.run_ui(self.input(Vec::new()), |ui| app.show(ui));
+        let update = output.platform_output.accesskit_update.expect("accesskit");
+        update
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::accesskit::Role::RadioButton)
+            .map(|(_, node)| node.label().unwrap_or_default().to_owned())
+            .collect()
+    }
+
     /// Runs frames until the style is installed and the layout is stable.
     pub fn settle(&self, app: &mut WaterActivityApp) -> Vec<Text> {
         let mut texts = Vec::new();
@@ -114,6 +136,14 @@ fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<Text>) {
             clip,
         }),
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, clip, out)),
+        _ => {}
+    }
+}
+
+fn collect_rows(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(text) => out.extend(text.galley.rows.iter().map(|row| row.text())),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_rows(s, out)),
         _ => {}
     }
 }

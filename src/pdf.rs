@@ -234,6 +234,9 @@ pub enum ReportError {
     UnsupportedCharacters(Vec<char>),
     /// The wrapped sample name leaves too little room for the graph.
     NameTooLong,
+    /// The device name, probe serial or method of an opened file leaves too little room
+    /// for the graph, whatever the sample name is.
+    DetailsTooLong,
 }
 
 impl std::fmt::Display for ReportError {
@@ -250,6 +253,11 @@ impl std::fmt::Display for ReportError {
             Self::NameTooLong => write!(
                 f,
                 "the sample name is too long for the one-page report with its graph"
+            ),
+            Self::DetailsTooLong => write!(
+                f,
+                "the device name, probe serial or method in the file is too long for the \
+                 one-page report with its graph"
             ),
         }
     }
@@ -278,7 +286,18 @@ pub fn check(selection: &ReportSelection) -> Result<(), ReportError> {
     } else if graph {
         Ok(())
     } else {
-        Err(ReportError::NameTooLong)
+        let mut short = selection.clone();
+        "-".clone_into(&mut short.snapshot.name);
+        let mut page = Page {
+            content: Content::new(),
+            regular: Font::new(REGULAR),
+            bold: Font::new(BOLD),
+        };
+        if draw(&mut page, &short, placeholder) {
+            Err(ReportError::NameTooLong)
+        } else {
+            Err(ReportError::DetailsTooLong)
+        }
     }
 }
 
@@ -353,11 +372,11 @@ fn draw(page: &mut Page, selection: &ReportSelection, generated: DateTime<FixedO
         BLUE,
     );
     let outcome_color = match selection.outcome {
-        Outcome::EquilibriumReached => TEXT,
+        Outcome::EquilibriumReached | Outcome::LaterReading { .. } => TEXT,
         Outcome::EquilibriumNotReached => RED,
     };
-    let outcome = selection.outcome.label();
-    let lines = page.wrap(outcome, 15.0, Weight::Bold, column);
+    let outcome = selection.outcome.text();
+    let lines = page.wrap(&outcome, 15.0, Weight::Bold, column);
     let mut oy = y - 14.0;
     for line in lines {
         page.text(
@@ -417,7 +436,10 @@ fn draw(page: &mut Page, selection: &ReportSelection, generated: DateTime<FixedO
                 criteria.temperature_c_per_minute,
                 duration_text(criteria.window),
                 duration_text(criteria.hold),
-                duration_text(snapshot.expected_interval * criteria.gap_intervals),
+                duration_text(crate::measurement::longest_interval(
+                    snapshot.expected_interval,
+                    criteria.gap_intervals
+                )),
                 criteria.gap_intervals,
                 duration_text(snapshot.expected_interval)
             ),

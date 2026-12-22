@@ -44,7 +44,7 @@ Only one program can talk to the probe at a time. Close HW4 before you measure w
 ## Measure a sample
 
 1. Connect the probe and start Water Activity. The top bar shows **HC2-AW-USB** with a green dot, and the current Aw and temperature appear at the bottom.
-2. Prepare the sample and click **Start measurement**. You do not need a name yet.
+2. Put the probe on the sample, then click **Start measurement**. You do not need a name yet. Do not start earlier: a probe that is stable in room air can also reach equilibrium, and the program keeps the first one.
 3. Watch the graph. The status says **Stabilizing** while the readings still change, and **Equilibrium reached** once they have settled. A dashed line marks that moment on the graph.
 4. Click **Complete measurement**. The recording continues while you type the **sample name**. If the probe gave no reading at all, the empty measurement is discarded instead.
 5. Click **Save measurement** to save the measurement as a file, and **PDF report** to make the report. You can do both, in either order. **Cancel** closes the name row and returns to the running measurement.
@@ -53,7 +53,9 @@ You can complete a measurement before equilibrium. The file and the report then 
 
 If you close the window while a measurement has readings, Water Activity asks before it discards them.
 
-While a measurement runs, Water Activity keeps the computer from going to sleep. The screen can still turn off. Closing a laptop lid can still put it to sleep, depending on the system settings.
+**After a crash or a power loss**, start Water Activity again. It opens the unsaved measurement with all readings up to the interruption. Enter a sample name and save it, or click **Discard**. During a measurement, each reading goes to a recovery file, which Water Activity deletes after you save or discard the measurement. The file is in `%LOCALAPPDATA%\Water Activity` on Windows and in `~/.local/share/water-activity` on Linux.
+
+While a measurement runs, Water Activity asks the system not to sleep, and tells you if the system refuses. The screen can still turn off. Closing a laptop lid can still put the computer to sleep, depending on the system settings. The time asleep then counts as run time, the curve has a gap, and the 5 minutes for equilibrium start again.
 
 ## The graph
 
@@ -62,6 +64,7 @@ While a measurement runs, Water Activity keeps the computer from going to sleep.
 - **Zoom** with the **+** and **−** buttons or with the mouse wheel over the graph. The newest reading always stays at the right edge. **Full run** shows the whole measurement again.
 - If the probe stops answering or is unplugged, the curve has a gap and the status shows **Signal interrupted**. The measurement continues when the probe is back.
 - A measurement belongs to one probe. Readings from a different probe are not recorded: the status shows **Signal interrupted** until the first probe is back.
+- If no reading arrives for 5 seconds, a dash replaces the values, so an old value never looks current.
 - If the probe reports a humidity or temperature status other than `000` (normal), the reading is not recorded either, and the status shows **Signal interrupted**.
 
 ## Equilibrium
@@ -71,19 +74,19 @@ The sample is at equilibrium when, over the last 5 minutes of uninterrupted read
 - Aw changes by less than **0.0001 Aw per minute**, and
 - the temperature changes by less than **0.5 °C per minute**,
 
-and both stay below these limits for a further **2 minutes**. The rates come from a straight line fitted to each curve. A missed reading, a lost connection, or readings more than 3 seconds apart restart the 5 minutes. After a damaged reply, Water Activity asks the probe once more, so a single transmission error does not cause a missed reading. The first moment that meets these conditions is marked and kept, even if the readings drift later. Every file and report records these settings and the method name.
+and both stay below these limits for a further **2 minutes**. The rates come from a straight line fitted to each curve. A missed reading, a lost connection, or readings more than 3 seconds apart restart the 5 minutes. After a damaged reply, Water Activity asks the probe once more, so a single transmission error does not cause a missed reading. The first moment that meets these conditions is marked and kept, even if the readings drift later. The status then tells you so, for example **Equilibrium reached at 07:00, now drifting**. After an interruption it says **checking again** until there is a new result. Every file and report records these settings and the method name.
 
 ## Files and reports
 
-**Save measurement** writes one `.json` file with every reading, the sample name, the start time, the probe serial number and the settings above. If the file name you type does not end in `.json`, Water Activity adds it. **Open JSON** opens a saved measurement on any computer, with or without a probe, and shows it exactly as it was recorded. After saving, click the **Saved to …** line above the graph to open the folder.
+**Save measurement** writes one `.json` file with every reading, the sample name, the start time, the probe serial number and the settings above. If the file name you type does not end in `.json`, Water Activity adds it. **Open JSON** opens a saved measurement on any computer, with or without a probe, and shows it exactly as it was recorded. After saving, click the **Saved as …** line above the graph to open the folder.
 
-When you open a file, Water Activity checks the stored equilibrium against the readings in the file. If they do not agree, for example because the file was edited, the file opens with a warning, and a PDF report of it prints the warning.
+When you open a file, Water Activity checks the stored equilibrium against the readings in the file. If they do not agree, for example because the file was edited, the file opens with a warning, the status shows **Equilibrium does not match the samples**, and a PDF report of it prints the warning. A file with a method that the program does not have shows **Equilibrium was not checked**.
 
 **PDF report** makes a one-page A4 report: the sample name, the result, whether equilibrium was reached, the probe, the settings and the full graph. The report font covers Latin, Greek and Cyrillic letters. If the sample name has other characters, or is too long to leave room for the graph, Water Activity tells you and makes no report.
 
 ![A PDF report: sample name, Aw 0.260, 25.6 °C, Equilibrium reached, details and the full graph](docs/images/pdf-report.png)
 
-If the reading at equilibrium differs from the latest reading, Water Activity asks which one the report should use:
+If the reading at equilibrium differs from the latest reading, Water Activity asks which one the report should use. The reading at equilibrium is preselected. If you choose the later reading, the result in the report gives both times, for example "Equilibrium reached at 31:22, reading taken at 50:00".
 
 ![The PDF report dialog with two choices: At equilibrium, 31:22, 0.7478, 23.11 °C, and At report request, 50:00, 0.7480, 23.10 °C](docs/images/report-dialog.png)
 
@@ -107,6 +110,8 @@ sudo usermod -aG dialout $USER   # Debian, Ubuntu, Fedora
 **Linux: the AppImage reports a FUSE error.** Start it with `./water-activity-linux-x86_64.AppImage --appimage-extract-and-run`.
 
 **Windows: the probe is listed under "Other devices" with a warning sign.** The FTDI driver is missing. Install HW4 or the FTDI VCP driver, or let Windows Update find it. More details are in [docs/WINDOWS.md](docs/WINDOWS.md).
+
+**The program closes or does not start.** Read `water-activity.log` in the folder of the recovery file (see [Measure a sample](#measure-a-sample)). It holds the errors with their times. Please attach it if you [report a problem](https://github.com/martinbezecny/water-activity-hc2/issues).
 
 ## Building from source
 

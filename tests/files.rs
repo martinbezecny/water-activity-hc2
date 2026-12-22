@@ -16,6 +16,7 @@ use water_activity::device::{LinkStatus, Sample, Update};
 use water_activity::dialogs::{
     DialogAnswer, DialogRequest, FileDialogs, NO_LINUX_CHOOSER, UNAVAILABLE_WITHIN, native_answer,
 };
+use water_activity::eframe::egui::Vec2;
 use water_activity::measurement::{Phase, Run, TransitionError};
 use water_activity::protocol::{Decimal, decode_frame};
 use water_activity::storage::{self, from_json, suggested_file_name};
@@ -166,7 +167,12 @@ fn save_writes_only_json_and_enters_review() {
             directory: None,
         }
     );
-    assert!(app.notice().unwrap().text.starts_with("Saved to "));
+    assert!(
+        app.notice()
+            .unwrap()
+            .text
+            .starts_with("Saved as Sample 014.json")
+    );
     assert!(!app.notice().unwrap().error);
 
     // The next chooser starts in the same folder.
@@ -441,7 +447,7 @@ fn open_shows_the_fixture_and_a_bad_file_keeps_the_previous_view() {
     let newer = dir.join("newer.json");
     std::fs::write(
         &newer,
-        FIXTURE.replace("\"schema_version\": 1", "\"schema_version\": 2"),
+        FIXTURE.replace("\"schema_version\": 1", "\"schema_version\": 3"),
     )
     .unwrap();
     let broken = dir.join("broken.json");
@@ -454,11 +460,16 @@ fn open_shows_the_fixture_and_a_bad_file_keeps_the_previous_view() {
     app.open_json().unwrap();
     app.poll_file_dialog();
     assert_eq!(app.session().name(), Some("Vzorek č. 3 – šťáva"));
-    assert_eq!(app.status(), Status::EquilibriumReached);
+    assert_eq!(app.status(), Status::EquilibriumDisputed);
     // The fixture's marker is synthetic: its 9 s of samples cannot qualify.
     let notice = app.notice().unwrap();
     assert!(notice.error, "{notice:?}");
-    assert!(notice.text.starts_with("Opened "), "{}", notice.text);
+    assert!(notice.text.starts_with("Warning: "), "{}", notice.text);
+    assert!(
+        notice.text.ends_with("File: completed.json"),
+        "{}",
+        notice.text
+    );
     assert!(
         notice
             .text
@@ -471,7 +482,7 @@ fn open_shows_the_fixture_and_a_bad_file_keeps_the_previous_view() {
         Some(Duration::from_millis(9500))
     );
 
-    for (path, expected) in [(newer, "version 2"), (broken, "not a valid run file")] {
+    for (path, expected) in [(newer, "version 3"), (broken, "not a valid run file")] {
         dialogs.answer(Answer::Path(path));
         app.open_json().unwrap();
         app.poll_file_dialog();
@@ -542,7 +553,7 @@ fn the_saved_notice_is_a_link_that_reveals_the_file() {
     assert_eq!(notice.file.as_deref(), Some(path.as_path()));
 
     let harness = Harness::new(1.0);
-    harness.click(&mut app, &format!("Saved to {}", path.display()));
+    harness.click(&mut app, "Saved as Sample 014.json");
     assert_eq!(*dialogs.revealed.lock().unwrap(), [path]);
 }
 
@@ -558,4 +569,86 @@ fn error_notices_are_not_links() {
     assert_eq!(app.notice().unwrap().file, None);
     app.reveal_saved_file();
     assert!(dialogs.revealed.lock().unwrap().is_empty());
+}
+
+/// The notice is one truncated line, so the message must come before the file name.
+#[test]
+fn the_message_of_a_notice_is_visible_with_a_long_path() {
+    let dir = TempDir::new("long-path");
+    let folder = dir.join("Lab/Water activity/2026/Batch 0142 stability/Second repetition");
+    std::fs::create_dir_all(&folder).unwrap();
+    let name = "Sample 014 after 24 hours in the climate chamber at 25 degrees.json";
+    let path = folder.join(name);
+    std::fs::write(&path, FIXTURE).unwrap();
+
+    let dialogs = FakeDialogs::default();
+    let mut app = WaterActivityApp::new();
+    app.set_dialogs(Box::new(dialogs.clone()));
+    dialogs.answer(Answer::Path(path));
+    app.open_json().unwrap();
+    // The default window size.
+    let harness = Harness::sized(1.0, Vec2::new(1280.0, 800.0));
+    harness.settle(&mut app);
+    let painted = |harness: &Harness, app: &mut WaterActivityApp, start: &str| {
+        harness
+            .painted_rows(app)
+            .into_iter()
+            .find(|t| t.starts_with(start))
+            .unwrap_or_else(|| panic!("{start:?} is not painted"))
+    };
+    let shown = painted(&harness, &mut app, "Warning");
+    assert!(
+        shown.contains("the stored equilibrium does not agree with the samples"),
+        "{shown}"
+    );
+
+    // The warning stays in the status after another notice replaced the first one.
+    dialogs.answer(Answer::Path(dir.join("absent.json")));
+    app.open_json().unwrap();
+    app.poll_file_dialog();
+    let notice = app.notice().unwrap().text.clone();
+    assert!(
+        notice.starts_with("Not opened: the file cannot be read: "),
+        "{notice}"
+    );
+    assert!(!notice.contains("damaged"), "{notice}");
+    assert!(notice.ends_with("File: absent.json"), "{notice}");
+    let texts = harness.settle(&mut app);
+    assert!(
+        common::has(&texts, "Equilibrium does not match the samples"),
+        "{:?}",
+        common::names(&texts)
+    );
+
+    let harness = Harness::sized(1.0, Vec2::new(1280.0, 800.0));
+    let (mut app, now) = naming_app(&dialogs);
+    dialogs.answer(Answer::Path(folder.join("absent").join(name)));
+    app.save_measurement(now).unwrap();
+    harness.settle(&mut app);
+    let shown = painted(&harness, &mut app, "Not saved");
+    assert!(shown.contains("The measurement is still open."), "{shown}");
+}
+
+#[test]
+fn an_existing_file_is_named_correctly_after_an_added_extension() {
+    let dir = TempDir::new("dotted-existing");
+    for name in ["Batch 1.5.json", "Batch 1.5.pdf"] {
+        std::fs::write(dir.join(name), b"keep").unwrap();
+    }
+    let dialogs = FakeDialogs::default();
+    let (mut app, now) = naming_app(&dialogs);
+    dialogs.answer(Answer::Path(dir.join("Batch 1.5")));
+    app.save_measurement(now).unwrap();
+    app.poll_file_dialog();
+    let text = &app.notice().unwrap().text;
+    assert!(text.ends_with("File: Batch 1.5.json"), "{text}");
+
+    dialogs.answer(Answer::Path(dir.join("Batch 1.5")));
+    app.request_report(now).unwrap();
+    app.poll_file_dialog();
+    let text = &app.notice().unwrap().text;
+    assert!(text.ends_with("File: Batch 1.5.pdf"), "{text}");
+    for name in ["Batch 1.5.json", "Batch 1.5.pdf"] {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"keep");
+    }
 }

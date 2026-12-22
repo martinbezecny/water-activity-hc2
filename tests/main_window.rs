@@ -38,6 +38,7 @@ fn recording(minutes: u64, seconds: u64) -> WaterActivityApp {
     app.apply(open());
     let start = Instant::now();
     let now = start + Duration::from_secs(minutes * 60);
+    app.fix_clock(start);
     app.advance_clock(now - start);
     let wall = Local::now().fixed_offset();
     app.start_run(Run::start(start, wall, Duration::from_secs(1)))
@@ -138,7 +139,9 @@ fn readouts_and_actions_fit_at_every_scaling() {
 fn readouts_round_for_the_screen_and_keep_recorded_values() {
     let mut app = WaterActivityApp::new();
     app.apply(open());
-    app.apply(sample(Instant::now(), "0.7501", "23.06"));
+    let now = Instant::now();
+    app.fix_clock(now);
+    app.apply(sample(now, "0.7501", "23.06"));
     let texts = Harness::new(1.0).settle(&mut app);
     assert!(has(&texts, "0.750"), "{:?}", names(&texts));
     assert!(has(&texts, "23.1 °C"), "{:?}", names(&texts));
@@ -548,4 +551,166 @@ fn the_computer_is_kept_awake_only_while_a_measurement_is_live() {
     assert_eq!(counts(), (2, 1));
     drop(app);
     assert_eq!(counts(), (2, 2));
+}
+
+/// Long status texts fit their column, also in the smallest window.
+#[test]
+fn every_status_after_equilibrium_fits_and_describes_the_present() {
+    use water_activity::app::MIN_WINDOW;
+
+    let first = Duration::from_secs(420);
+    let at = |app: &WaterActivityApp, s: u64| {
+        app.session().run().unwrap().started() + Duration::from_secs(s)
+    };
+    // 700 s from the start; the values are constant.
+    let steady = || -> WaterActivityApp {
+        let mut app = WaterActivityApp::new();
+        app.apply(open());
+        let start = Instant::now();
+        app.fix_clock(start);
+        app.start_run(Run::start(
+            start,
+            Local::now().fixed_offset(),
+            Duration::from_secs(1),
+        ))
+        .unwrap();
+        for s in 0..=700 {
+            app.apply(sample(at(&app, s), "0.7531", "23.06"));
+        }
+        app.advance_clock(Duration::from_secs(700));
+        app
+    };
+    assert_eq!(steady().status(), Status::EquilibriumReached);
+
+    // A new set of apps for each window: an app keeps the context of its first frame.
+    let apps = || {
+        let mut drifting = steady();
+        for s in 701..=760 {
+            let aw = format!("{:.4}", 0.7531 - 0.001 * (s - 700) as f64);
+            drifting.apply(sample(at(&drifting, s), &aw, "23.06"));
+        }
+        drifting.advance_clock(Duration::from_secs(60));
+        assert_eq!(drifting.status(), Status::EquilibriumDrifting(first));
+
+        // After a gap the detector has no result for 7 minutes.
+        let mut checking = steady();
+        checking.apply(Update::Fault {
+            at: at(&checking, 701),
+            error: "port open, no reply from the probe".to_owned(),
+        });
+        assert_eq!(checking.status(), Status::SignalInterrupted);
+        checking.apply(sample(at(&checking, 702), "0.7531", "23.06"));
+        checking.advance_clock(Duration::from_secs(2));
+        assert_eq!(checking.status(), Status::EquilibriumChecking(first));
+
+        let mut review = steady();
+        review.complete_measurement().unwrap();
+        review.session_mut().set_name("Sample 014").unwrap();
+        let now = review.now();
+        let mut saved = review.session_mut().begin_save(now).unwrap();
+        review.session_mut().save_succeeded(saved.clone()).unwrap();
+        assert_eq!(review.status(), Status::EquilibriumReachedAt(first));
+
+        let mut unchecked = WaterActivityApp::new();
+        saved.marker_check = water_activity::measurement::MarkerCheck::Unchecked;
+        unchecked.session_mut().open(saved.clone()).unwrap();
+        assert_eq!(unchecked.status(), Status::EquilibriumUnchecked);
+        let mut disputed = WaterActivityApp::new();
+        saved.marker_check = water_activity::measurement::MarkerCheck::Differs(None);
+        disputed.session_mut().open(saved).unwrap();
+        assert_eq!(disputed.status(), Status::EquilibriumDisputed);
+        [drifting, checking, review, unchecked, disputed]
+    };
+    for (scale, pixels) in [
+        (1.0, MIN_WINDOW),
+        (1.5, MIN_WINDOW * 1.5),
+        (1.0, egui::Vec2::new(1280.0, 800.0)),
+    ] {
+        for mut app in apps() {
+            let harness = Harness::sized(scale, pixels);
+            let status = app.status().text();
+            let texts = harness.settle(&mut app);
+            let case = format!("{status} at {scale} in {pixels:?}");
+            let shown = texts
+                .iter()
+                .find(|t| t.text.replace('\n', " ") == status)
+                .unwrap_or_else(|| panic!("{case}: {:?}", names(&texts)));
+            // The readout band is between the plot and the action row.
+            let bottom = harness.screen().bottom() - 76.0;
+            assert!(shown.rect.bottom() <= bottom, "{case}: {:?}", shown.rect);
+            assert!(
+                shown.rect.top() >= bottom - 132.0,
+                "{case}: {:?}",
+                shown.rect
+            );
+            assert_fits(&texts, harness.screen(), &case);
+        }
+    }
+}
+
+#[test]
+fn an_old_reading_is_not_shown_as_the_current_value() {
+    // Without a run: only faults arrive after the last reading.
+    let mut app = WaterActivityApp::new();
+    app.apply(open());
+    let now = Instant::now();
+    app.fix_clock(now);
+    app.apply(sample(now, "0.7531", "23.06"));
+    app.apply(Update::Fault {
+        at: now,
+        error: "port open, no reply from the probe".to_owned(),
+    });
+    assert!(app.current_reading().is_some());
+    app.advance_clock(Duration::from_secs(6));
+    assert!(app.current_reading().is_none());
+    let texts = Harness::new(1.0).settle(&mut app);
+    assert!(!has(&texts, "0.753"), "{:?}", names(&texts));
+
+    // During a run: the worker sends nothing more, not even a fault.
+    let mut app = recording(50, 600);
+    assert_eq!(app.status(), Status::EquilibriumReached);
+    assert!(app.current_reading().is_some());
+    app.advance_clock(Duration::from_secs(3600));
+    assert!(app.session().run().unwrap().gaps().len() <= 1);
+    assert!(app.current_reading().is_none());
+    assert_eq!(app.status(), Status::SignalInterrupted);
+
+    // The last reading of a frozen run has no age.
+    let mut app = naming(10, 60, "Sample 014");
+    let now = app.now();
+    let saved = app.session_mut().begin_save(now).unwrap();
+    app.session_mut().save_succeeded(saved).unwrap();
+    app.advance_clock(Duration::from_secs(3600));
+    assert!(app.current_reading().is_some());
+}
+
+/// A system that refuses each request.
+struct RefusedKeepAwake;
+
+impl water_activity::awake::KeepAwake for RefusedKeepAwake {
+    fn hold(&self) -> Box<dyn std::any::Any> {
+        Box::new(())
+    }
+    fn refused(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn the_operator_is_told_when_the_computer_can_go_to_sleep() {
+    let harness = Harness::new(1.0);
+    let mut app = WaterActivityApp::new();
+    app.set_keep_awake(Box::new(RefusedKeepAwake));
+    app.apply(open());
+    harness.settle(&mut app);
+    assert!(app.notice().is_none());
+    app.start_measurement().unwrap();
+    harness.settle(&mut app);
+    let notice = app.notice().unwrap();
+    assert!(notice.error);
+    assert!(
+        notice.text.starts_with("The computer can go to sleep"),
+        "{}",
+        notice.text
+    );
 }

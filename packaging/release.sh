@@ -9,7 +9,13 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
-export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rustup_home=/rustup --remap-path-prefix=$root=/water-activity"
+# The encoded form separates the arguments with 0x1f, so a path can contain spaces.
+# Cargo prefers it to RUSTFLAGS.
+printf -v CARGO_ENCODED_RUSTFLAGS '%s\x1f%s\x1f%s' \
+    "--remap-path-prefix=$cargo_home=/cargo" \
+    "--remap-path-prefix=$rustup_home=/rustup" \
+    "--remap-path-prefix=$root=/water-activity"
+export CARGO_ENCODED_RUSTFLAGS
 
 version="$(grep -m1 '^version' "$root/Cargo.toml" | cut -d'"' -f2)"
 out="$root/target/release-files"
@@ -30,7 +36,9 @@ for file in "$out/water-activity-windows-x86_64.exe" "$root/target/x86_64-unknow
     # grep reads the file itself: in a pipe, grep -q can end the producer early and
     # pipefail then reports a failure for a match.
     if grep -q -a -F "$HOME" "$file"; then
-        echo "warning: $file still contains $HOME" >&2
+        echo "error: $file contains the local path $HOME" >&2
+        rm -rf "$out"
+        exit 1
     fi
 done
 cat "$out/SHA256SUMS.txt"

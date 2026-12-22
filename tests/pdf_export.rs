@@ -353,7 +353,12 @@ fn pdf_export_from_live_naming_writes_only_the_pdf_and_keeps_the_run() {
     );
     // PDF export does not save JSON and does not end the live run.
     assert_eq!(app.session().phase(), Phase::Naming);
-    assert!(app.notice().unwrap().text.starts_with("PDF saved to "));
+    assert!(
+        app.notice()
+            .unwrap()
+            .text
+            .starts_with("PDF saved as Sample 014.pdf")
+    );
     assert_eq!(
         app.notice().unwrap().file.as_deref(),
         Some(dir.join("Sample 014.pdf").as_path())
@@ -390,7 +395,7 @@ fn pdf_export_from_a_reopened_file() {
     assert_eq!(dir.entries(), ["run.json", "run.pdf"]);
     assert!(is_pdf(&dir.join("run.pdf")));
     let selection = reopened.last_report().unwrap();
-    assert_eq!(selection.snapshot.samples.len(), 600);
+    assert_eq!(selection.samples, 600);
 }
 
 #[test]
@@ -507,6 +512,13 @@ fn a_name_that_leaves_no_room_for_the_graph_is_refused() {
     let error = pdf::check(&selection(10, &name(words + 1), Source::AtReportRequest));
     assert_eq!(error, Err(pdf::ReportError::NameTooLong));
 
+    // A long text of the file is not reported as a long sample name.
+    let mut selected = selection(10, "Sample 014", Source::AtReportRequest);
+    selected.snapshot.method_version = name(200);
+    let error = pdf::check(&selected).unwrap_err();
+    assert_eq!(error, pdf::ReportError::DetailsTooLong);
+    assert!(error.to_string().contains("method in the file"), "{error}");
+
     // The longest accepted name still has the graph.
     if !tool("pdftotext") {
         eprintln!("skipped: pdftotext is not installed");
@@ -557,4 +569,67 @@ fn a_changed_equilibrium_marker_is_printed_as_a_warning() {
     std::fs::write(&path, pdf::render(&selected, generated())).unwrap();
     let text = pdf_text(path.to_str().unwrap());
     assert!(!text.contains("Warning"), "{text}");
+}
+
+/// The flat text of the report of `selected`, or `None` without `pdftotext`.
+fn report_text(name: &str, selected: &ReportSelection) -> Option<String> {
+    if !tool("pdftotext") {
+        return None;
+    }
+    let dir = TempDir::new(name);
+    let path = dir.join("report.pdf");
+    std::fs::write(&path, pdf::render(selected, generated())).unwrap();
+    let text = pdf_text(path.to_str().unwrap());
+    Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+#[test]
+fn a_later_reading_prints_both_times_in_the_result() {
+    let selected = selection(50, "Later", Source::AtReportRequest);
+    assert_eq!(selected.reading.source, Source::AtReportRequest);
+    let first = selected.snapshot.first_equilibrium.unwrap().elapsed;
+    if let Some(flat) = report_text("later", &selected) {
+        let expected = format!(
+            "Equilibrium reached at {}, reading taken at 50:00",
+            water_activity::display::elapsed_text(first)
+        );
+        // The result is wrapped in its column, so other text can stand between the lines.
+        for word in expected.split(' ') {
+            assert!(flat.contains(word), "{word} not in {flat}");
+        }
+        assert!(flat.contains("taken at"), "{flat}");
+    }
+    let selected = selection(50, "Equilibrium", Source::AtEquilibrium);
+    if let Some(flat) = report_text("at-equilibrium", &selected) {
+        assert!(!flat.contains("taken at"), "{flat}");
+    }
+}
+
+#[test]
+fn an_unchecked_equilibrium_is_printed() {
+    let mut selected = selection(50, "Sample 014", Source::AtEquilibrium);
+    selected.snapshot.marker_check = water_activity::measurement::MarkerCheck::Unchecked;
+    assert!(pdf::check(&selected).is_ok());
+    if let Some(flat) = report_text("unchecked", &selected) {
+        assert!(flat.contains("The equilibrium was not checked"), "{flat}");
+    }
+}
+
+/// The largest values that the reader accepts must not stop the program.
+#[test]
+fn the_largest_accepted_method_values_can_be_printed() {
+    let mut file: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/run-v1/completed.json")).unwrap();
+    let day = 24 * 60 * 60 * 1000u64;
+    for field in ["window_ms", "hold_ms", "expected_interval_ms"] {
+        file["method"][field] = serde_json::json!(day);
+    }
+    file["method"]["gap_intervals"] = serde_json::json!(1000);
+    file["elapsed_end_ms"] = serde_json::json!(3650 * day);
+    let saved = storage::from_json(&file.to_string()).unwrap();
+    let ReportPlan::Direct(selected) = plan(saved).unwrap() else {
+        panic!("the last sample is the equilibrium sample");
+    };
+    pdf::check(&selected).unwrap();
+    assert!(pdf::render(&selected, generated()).starts_with(b"%PDF-"));
 }

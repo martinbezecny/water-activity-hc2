@@ -164,3 +164,14 @@ impl FileDialogs for NativeDialogs {
         Ok(())
     }
 }
+
+/// Shows `message` in a native message box and waits until the operator closes it. For
+/// an error without a program window.
+pub fn show_error(message: &str) {
+    eprintln!("{message}");
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(crate::app::APP_TITLE)
+        .set_description(message)
+        .show();
+}

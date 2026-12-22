@@ -165,6 +165,13 @@ impl Reading {
             .map(|s| s.trim_matches(' '))
             .filter(|s| !s.is_empty())
     }
+
+    /// Reply fields that hold only `name`, so that [`Reading::device_name`] returns it.
+    pub(crate) fn fields_with_device_name(name: &str) -> Vec<String> {
+        let mut fields = vec![String::new(); DEVICE_NAME];
+        fields.push(name.to_owned());
+        fields
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

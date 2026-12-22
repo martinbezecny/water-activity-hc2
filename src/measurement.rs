@@ -30,12 +30,20 @@ pub enum GapCause {
     Disconnected(String),
     /// No fault was reported, but valid samples were too far apart.
     MissedSamples,
+    /// The computer was suspended.
+    Suspended,
+}
+
+/// The longest sample interval that is not a gap.
+pub fn longest_interval(expected_interval: Duration, gap_intervals: u32) -> Duration {
+    expected_interval.saturating_mul(gap_intervals)
 }
 
 /// A period without valid samples. The trace breaks across it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gap {
-    /// Time of the first fault or disconnect, or of the last sample before missed samples.
+    /// Time of the first fault or disconnect, or of the last sample before missed
+    /// samples or a suspend.
     pub start: Duration,
     /// Time of the next valid sample. `None` while the gap is open.
     pub end: Option<Duration>,
@@ -55,6 +63,10 @@ pub enum RecordError {
     /// The sample has no probe serial, but the run is bound to one. The sample is not
     /// recorded; the run records an interruption instead.
     UnknownProbe { run: String },
+    /// The sample has a probe serial, but the run already has samples without one, so
+    /// the program cannot know that they come from the same probe. The sample is not
+    /// recorded; the run records an interruption instead.
+    UnidentifiedRun { sample: String },
 }
 
 impl fmt::Display for RecordError {
@@ -71,6 +83,11 @@ impl fmt::Display for RecordError {
                 f,
                 "a reading without a probe serial is not recorded; \
                  this measurement uses probe {run}"
+            ),
+            Self::UnidentifiedRun { sample } => write!(
+                f,
+                "probe {sample} is not recorded: this measurement has readings \
+                 without a probe serial; start a new measurement"
             ),
         }
     }
@@ -91,6 +108,10 @@ pub struct Run {
     /// Device name and probe serial of the first sample that reports them.
     device_name: Option<String>,
     probe_serial: Option<String>,
+    /// [`crate::clock::suspended_total`] at the start.
+    suspended_at_start: Duration,
+    /// Suspended time since the start. The run time includes it.
+    suspended: Duration,
 }
 
 impl Run {
@@ -98,6 +119,14 @@ impl Run {
     pub fn start_now() -> Self {
         let started = Instant::now();
         Self::start(started, Local::now().fixed_offset(), EXPECTED_INTERVAL)
+            .with_suspended_total(crate::clock::suspended_total())
+    }
+
+    /// Sets [`crate::clock::suspended_total`] at the start of the run. Only a suspend
+    /// after it adds to the run time.
+    pub fn with_suspended_total(mut self, total: Duration) -> Self {
+        self.suspended_at_start = total;
+        self
     }
 
     /// Starts a run with the default equilibrium criteria.
@@ -130,6 +159,8 @@ impl Run {
             detector: Detector::new(criteria),
             device_name: None,
             probe_serial: None,
+            suspended_at_start: Duration::ZERO,
+            suspended: Duration::ZERO,
         }
     }
 
@@ -181,9 +212,14 @@ impl Run {
         self.gaps.last().filter(|g| g.end.is_none())
     }
 
-    /// Elapsed run time at `now`. Time advances during a gap.
+    /// Suspended time since the start, as far as the worker reported it.
+    pub fn suspended(&self) -> Duration {
+        self.suspended
+    }
+
+    /// Elapsed run time at `now`. Time advances during a gap and during a suspend.
     pub fn elapsed_at(&self, now: Instant) -> Duration {
-        now.saturating_duration_since(self.started)
+        now.saturating_duration_since(self.started) + self.suspended
     }
 
     /// Records one worker update. Link states other than a lost port do not change the run.
@@ -194,6 +230,7 @@ impl Run {
             Update::Status(LinkStatus::Lost { at, error, .. }) => {
                 self.interrupt(*at, GapCause::Disconnected(error.clone()))
             }
+            Update::Suspended { at, total } => self.record_suspend(*at, *total),
             Update::Status(_) => Ok(()),
         }
     }
@@ -201,7 +238,8 @@ impl Run {
     fn elapsed_of(&self, at: Instant) -> Result<Duration, RecordError> {
         let elapsed = at
             .checked_duration_since(self.started)
-            .ok_or(RecordError::BeforeStart)?;
+            .ok_or(RecordError::BeforeStart)?
+            + self.suspended;
         if elapsed < self.last_event {
             return Err(RecordError::OutOfOrder);
         }
@@ -225,6 +263,16 @@ impl Run {
             self.interrupt(sample.at, GapCause::Fault(error.to_string()))?;
             return Err(error);
         }
+        if self.probe_serial.is_none()
+            && !self.samples.is_empty()
+            && let Some(serial) = &sample.reading.probe_serial
+        {
+            let error = RecordError::UnidentifiedRun {
+                sample: serial.clone(),
+            };
+            self.interrupt(sample.at, GapCause::Fault(error.to_string()))?;
+            return Err(error);
+        }
         if self.probe_serial.is_none() {
             self.probe_serial.clone_from(&sample.reading.probe_serial);
         }
@@ -232,7 +280,7 @@ impl Run {
             self.device_name = sample.reading.device_name().map(str::to_owned);
         }
         let previous = self.samples.last().map_or(Duration::ZERO, |s| s.elapsed);
-        let longest = self.expected_interval * self.criteria().gap_intervals;
+        let longest = longest_interval(self.expected_interval, self.criteria().gap_intervals);
         let after_gap = match self.gaps.last_mut() {
             Some(gap) if gap.end.is_none() => {
                 gap.end = Some(elapsed);
@@ -281,6 +329,26 @@ impl Run {
                 cause,
             });
         }
+        self.last_event = elapsed;
+        Ok(())
+    }
+
+    /// Adds a suspend that ended at or before `at` to the run time and records it as a
+    /// gap. An open gap keeps its cause and becomes longer.
+    fn record_suspend(&mut self, at: Instant, total: Duration) -> Result<(), RecordError> {
+        let suspended = total.saturating_sub(self.suspended_at_start);
+        if suspended <= self.suspended {
+            return Ok(());
+        }
+        let elapsed = self.elapsed_of(at)? + (suspended - self.suspended);
+        if self.open_gap().is_none() {
+            self.gaps.push(Gap {
+                start: self.last_event,
+                end: None,
+                cause: GapCause::Suspended,
+            });
+        }
+        self.suspended = suspended;
         self.last_event = elapsed;
         Ok(())
     }
@@ -378,6 +446,8 @@ pub enum Phase {
     Naming,
     /// A saved run, frozen at its final sample.
     Review,
+    /// An unsaved run that was restored from a recovery file, frozen at its last event.
+    Recovered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,6 +466,8 @@ pub enum TransitionError {
     NotConnected,
     /// Only a run without samples can be discarded.
     HasSamples,
+    /// A restored run is not saved. Start and open cannot replace it.
+    UnsavedRun,
 }
 
 impl fmt::Display for TransitionError {
@@ -409,6 +481,7 @@ impl fmt::Display for TransitionError {
             Self::NoRun => "no measurement to report",
             Self::NotConnected => "connect the probe to start a measurement",
             Self::HasSamples => "the measurement has readings",
+            Self::UnsavedRun => "save or discard the restored measurement first",
         })
     }
 }
@@ -424,6 +497,7 @@ enum State {
         naming: bool,
     },
     Review(RunSnapshot),
+    Recovered(RunSnapshot),
 }
 
 /// The measurement workflow independent of the GUI.
@@ -449,6 +523,7 @@ impl Session {
             State::Live { naming: false, .. } => Phase::Recording,
             State::Live { naming: true, .. } => Phase::Naming,
             State::Review(_) => Phase::Review,
+            State::Recovered(_) => Phase::Recovered,
         }
     }
 
@@ -460,10 +535,10 @@ impl Session {
         }
     }
 
-    /// The saved run under review.
+    /// The frozen run: saved and under review, or restored and not saved.
     pub fn reviewed(&self) -> Option<&RunSnapshot> {
         match &self.state {
-            State::Review(snapshot) => Some(snapshot),
+            State::Review(snapshot) | State::Recovered(snapshot) => Some(snapshot),
             _ => None,
         }
     }
@@ -472,15 +547,40 @@ impl Session {
         match &self.state {
             State::Idle => None,
             State::Live { name, .. } => Some(name),
-            State::Review(snapshot) => Some(&snapshot.name),
+            State::Review(snapshot) | State::Recovered(snapshot) => Some(&snapshot.name),
+        }
+    }
+
+    /// A live run or an unsaved restored run cannot be replaced.
+    fn check_replaceable(&self) -> Result<(), TransitionError> {
+        match self.state {
+            State::Live { .. } => Err(TransitionError::ActiveRun),
+            State::Recovered(_) => Err(TransitionError::UnsavedRun),
+            State::Idle | State::Review(_) => Ok(()),
+        }
+    }
+
+    /// Opens a run that was restored from a recovery file and is not saved.
+    pub fn recover(&mut self, restored: RunSnapshot) -> Result<(), TransitionError> {
+        self.check_replaceable()?;
+        self.state = State::Recovered(restored);
+        Ok(())
+    }
+
+    /// Discards the restored run and returns to idle.
+    pub fn discard_recovered(&mut self) -> Result<(), TransitionError> {
+        match self.state {
+            State::Recovered(_) => {
+                self.state = State::Idle;
+                Ok(())
+            }
+            _ => Err(TransitionError::NoRun),
         }
     }
 
     /// Starts `run`. Allowed without a run and during review of a saved run.
     pub fn start(&mut self, run: Run) -> Result<(), TransitionError> {
-        if matches!(self.state, State::Live { .. }) {
-            return Err(TransitionError::ActiveRun);
-        }
+        self.check_replaceable()?;
         self.state = State::Live {
             run,
             name: String::new(),
@@ -540,11 +640,15 @@ impl Session {
                 text.clone_into(name);
                 Ok(())
             }
+            State::Recovered(snapshot) => {
+                text.clone_into(&mut snapshot.name);
+                Ok(())
+            }
             _ => Err(TransitionError::NotNaming),
         }
     }
 
-    /// Snapshot for a report: the live run at `at` while naming, or the reviewed run.
+    /// Snapshot for a report: the live run at `at` while naming, or the frozen run.
     pub fn snapshot(&self, at: Instant) -> Result<RunSnapshot, TransitionError> {
         let snapshot = match &self.state {
             State::Live {
@@ -553,7 +657,7 @@ impl Session {
                 naming: true,
             } => run.snapshot(name, at),
             State::Live { .. } => return Err(TransitionError::NotNaming),
-            State::Review(snapshot) => snapshot.clone(),
+            State::Review(snapshot) | State::Recovered(snapshot) => snapshot.clone(),
             State::Idle => return Err(TransitionError::NoRun),
         };
         if snapshot.samples.is_empty() {
@@ -566,7 +670,7 @@ impl Session {
     /// [`Session::save_succeeded`]; a failed or canceled save needs no call.
     pub fn begin_save(&self, at: Instant) -> Result<RunSnapshot, TransitionError> {
         match &self.state {
-            State::Live { naming: true, .. } => {}
+            State::Live { naming: true, .. } | State::Recovered(_) => {}
             _ => return Err(TransitionError::NotNaming),
         }
         let snapshot = self.snapshot(at)?;
@@ -576,11 +680,9 @@ impl Session {
         Ok(snapshot)
     }
 
-    /// Opens a saved run for review. A live run cannot be replaced.
+    /// Opens a saved run for review. A run that is not saved cannot be replaced.
     pub fn open(&mut self, saved: RunSnapshot) -> Result<(), TransitionError> {
-        if matches!(self.state, State::Live { .. }) {
-            return Err(TransitionError::ActiveRun);
-        }
+        self.check_replaceable()?;
         self.state = State::Review(saved);
         Ok(())
     }
@@ -588,7 +690,7 @@ impl Session {
     /// The snapshot is written. Freeze the run at its final sample and enter review.
     pub fn save_succeeded(&mut self, saved: RunSnapshot) -> Result<(), TransitionError> {
         match self.state {
-            State::Live { naming: true, .. } => {
+            State::Live { naming: true, .. } | State::Recovered(_) => {
                 self.state = State::Review(saved);
                 Ok(())
             }

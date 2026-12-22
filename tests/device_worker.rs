@@ -323,3 +323,76 @@ fn selecting_another_port_closes_the_open_one() {
     })));
     assert_eq!(*opened.lock().unwrap(), ["/dev/ttyUSB0", "/dev/ttyUSB1"]);
 }
+
+/// The probe survives the suspend: the next sample follows after one polling interval.
+#[test]
+fn a_suspend_is_reported_before_the_next_sample() {
+    let (connection, _device) = probe(None);
+    let (access, _) = fake_access(vec![rotronic("/dev/ttyUSB0")], vec![Ok(connection)]);
+    let total = Arc::new(Mutex::new(Duration::from_secs(50)));
+    let clock = Arc::clone(&total);
+    let worker = Worker::spawn_with_clock(
+        PortChoice::Automatic,
+        access,
+        CONFIG,
+        Box::new(|| {}),
+        Box::new(move || *clock.lock().unwrap()),
+    );
+    let updates = until(&worker, count_samples(2));
+    let is_suspend = |u: &Update| matches!(u, Update::Suspended { .. });
+    assert!(!updates.iter().any(is_suspend), "{updates:?}");
+
+    // Less than a second is not reported, but it counts for the next report.
+    *total.lock().unwrap() += Duration::from_millis(500);
+    let updates = until(&worker, count_samples(2));
+    assert!(!updates.iter().any(is_suspend), "{updates:?}");
+
+    *total.lock().unwrap() += Duration::from_secs(3600);
+    let mut updates = until(&worker, is_suspend);
+    let Some(Update::Suspended { at, total }) = updates.pop() else {
+        unreachable!();
+    };
+    assert_eq!(total, Duration::from_millis(3_650_500));
+    if let Some(&before) = samples(&updates).last() {
+        assert!(before <= at);
+    }
+    let after = samples(&until(&worker, count_samples(3)));
+    assert!(at <= after[0]);
+}
+
+#[test]
+fn a_stopped_worker_is_noticed() {
+    let access = PortAccess {
+        list: Box::new(|| panic!("simulated failure of a driver")),
+        open: Box::new(|path| Err(busy(path))),
+    };
+    let worker = spawn(PortChoice::Automatic, access);
+    let deadline = Instant::now() + WAIT;
+    while !worker.has_stopped() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(worker.drain().is_empty());
+
+    let mut app =
+        water_activity::app::WaterActivityApp::with_worker(worker, PortChoice::Automatic, vec![]);
+    let ctx = water_activity::eframe::egui::Context::default();
+    for _ in 0..2 {
+        let _ = ctx.run_ui(Default::default(), |ui| app.show(ui));
+    }
+    let message = app.state().link_message.clone().unwrap();
+    assert!(
+        message.contains(water_activity::app::WORKER_STOPPED),
+        "{message}"
+    );
+}
+
+/// Reads the real clocks: they must agree on a computer that is awake.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_suspend_clock_stands_still_while_the_computer_is_awake() {
+    let before = water_activity::clock::suspended_total();
+    thread::sleep(Duration::from_millis(50));
+    let after = water_activity::clock::suspended_total();
+    assert!(after.abs_diff(before) < Duration::from_millis(20));
+}

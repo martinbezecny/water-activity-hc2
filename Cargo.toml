@@ -1,6 +1,6 @@
 [package]
 name = "water-activity"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 description = "Water activity logger for the Rotronic HC2-AW-USB probe, with equilibrium detection, JSON files and PDF reports"
 license = "MIT OR Apache-2.0"
@@ -12,6 +12,7 @@ publish = false
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 eframe = "0.35"
 egui_extras = { version = "0.35", default-features = false, features = ["svg"] }
+log = "0.4"
 miniz_oxide = "0.8.9"
 pdf-writer = "0.15"
 rfd = "0.18"
@@ -24,9 +25,10 @@ ttf-parser = "0.25"
 [target.'cfg(windows)'.dependencies]
 libloading = "0.8"
 
-# The sleep inhibitor. Already a dependency of rfd and accesskit; `blocking-api` adds
+# `libc` reads the suspend clock. `zbus` is the sleep inhibitor: already a dependency of rfd and accesskit; `blocking-api` adds
 # no crate.
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 [profile.release]

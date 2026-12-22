@@ -1,13 +1,20 @@
 //! Keeps the computer from sleeping while a measurement is live.
 //!
-//! Run times come from the monotonic clock, which stops while the system is
-//! suspended. A suspend during a run would make a gap shorter than the real time.
+//! A suspend during a run stops the readings and restarts the equilibrium window. The
+//! system can still suspend, for example when the lid closes; see `clock`.
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 /// Holds a request to keep the computer awake until the returned value is dropped.
 pub trait KeepAwake {
     fn hold(&self) -> Box<dyn std::any::Any>;
+
+    /// True if the system refused the last request. The answer can come some time
+    /// after [`KeepAwake::hold`].
+    fn refused(&self) -> bool {
+        false
+    }
 }
 
 /// Makes no request. The default until the desktop entry point installs
@@ -26,20 +33,33 @@ impl KeepAwake for NoKeepAwake {
 ///
 /// The request is made and held on its own thread, so the window never waits for
 /// D-Bus. If the system refuses the request, the measurement continues without it.
-pub struct SystemKeepAwake;
+#[derive(Default)]
+pub struct SystemKeepAwake {
+    refused: Arc<AtomicBool>,
+}
 
 impl KeepAwake for SystemKeepAwake {
     fn hold(&self) -> Box<dyn std::any::Any> {
         let (release, released) = mpsc::channel::<()>();
+        self.refused.store(false, Ordering::Relaxed);
+        let refused = Arc::clone(&self.refused);
         let spawned = std::thread::Builder::new()
             .name("keep-awake".to_owned())
             .spawn(move || {
-                let _request = request();
+                let request = request();
+                refused.store(request.is_none(), Ordering::Relaxed);
                 // Returns when the sender is dropped.
                 let _ = released.recv();
+                drop(request);
             });
-        drop(spawned);
+        if spawned.is_err() {
+            self.refused.store(true, Ordering::Relaxed);
+        }
         Box::new(release)
+    }
+
+    fn refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
     }
 }
 

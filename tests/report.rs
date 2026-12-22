@@ -186,7 +186,7 @@ fn candidates_stay_fixed_while_samples_arrive_during_the_dialog() {
     let (mut app, now) = naming_with_drift();
     app.request_report(now).unwrap();
     let (eq, current, chosen) = app.report_dialog().expect("dialog open");
-    assert_eq!(chosen, Source::AtReportRequest);
+    assert_eq!(chosen, Source::AtEquilibrium);
     assert_eq!(current.aw.to_string(), "0.7535");
 
     // Another sample arrives while the dialog is open.
@@ -197,23 +197,30 @@ fn candidates_stay_fixed_while_samples_arrive_during_the_dialog() {
     assert_eq!(app.report_dialog(), Some((eq, current, chosen)));
     assert_eq!(app.session().run().unwrap().samples().len(), 602);
 
+    app.choose_report_source(Source::AtReportRequest);
     app.generate_report();
     assert!(app.report_dialog().is_none());
     let selection = app.last_report().unwrap();
     assert_eq!(selection.reading, current);
-    assert_eq!(selection.snapshot.samples.len(), 601);
-    assert_eq!(selection.snapshot.name, "Sample 014");
-    assert_eq!(selection.outcome, Outcome::EquilibriumReached);
+    assert_eq!(selection.samples, 601);
+    assert_eq!(selection.name, "Sample 014");
+    assert_eq!(
+        selection.outcome,
+        Outcome::LaterReading {
+            equilibrium: Duration::from_secs(420),
+            reading: Duration::from_secs(600),
+        }
+    );
     assert_eq!(app.session().phase(), Phase::Naming);
 }
 
 #[test]
-fn the_operator_can_choose_the_equilibrium_pair() {
+fn the_equilibrium_pair_is_preselected() {
     let (mut app, now) = naming_with_drift();
     app.request_report(now).unwrap();
-    app.choose_report_source(Source::AtEquilibrium);
     app.generate_report();
     let selection = app.last_report().unwrap();
+    assert_eq!(selection.outcome, Outcome::EquilibriumReached);
     assert_eq!(selection.reading.source, Source::AtEquilibrium);
     assert_eq!(selection.reading.elapsed, Duration::from_secs(420));
     assert_eq!(selection.reading.aw.to_string(), "0.7530");
@@ -268,8 +275,8 @@ fn the_dialog_renders_and_generate_pdf_confirms() {
     ] {
         assert!(has(&texts, label), "{label}: {:?}", names(&texts));
     }
-    // Click the first row's label to choose it, then Generate PDF.
-    let row = find(&texts, "At equilibrium").rect.center();
+    // Click the second row's label to choose it, then Generate PDF.
+    let row = find(&texts, "At report request").rect.center();
     let press = |pressed| Event::PointerButton {
         pos: row,
         button: egui::PointerButton::Primary,
@@ -279,11 +286,11 @@ fn the_dialog_renders_and_generate_pdf_confirms() {
     harness.frame(&mut app, vec![Event::PointerMoved(row)]);
     harness.frame(&mut app, vec![press(true)]);
     harness.frame(&mut app, vec![press(false)]);
-    assert_eq!(app.report_dialog().unwrap().2, Source::AtEquilibrium);
+    assert_eq!(app.report_dialog().unwrap().2, Source::AtReportRequest);
     harness.click(&mut app, "Generate PDF");
     assert_eq!(
         app.last_report().unwrap().reading.source,
-        Source::AtEquilibrium
+        Source::AtReportRequest
     );
 }
 
@@ -352,10 +359,11 @@ fn equal_pairs_and_saving_never_open_the_dialog() {
     let (_, current, chosen) = app.report_dialog().unwrap();
     assert_eq!(current.elapsed, Duration::from_secs(600));
     assert_eq!(current.source, Source::AtEndOfRun);
-    assert_eq!(chosen, Source::AtEndOfRun);
+    assert_eq!(chosen, Source::AtEquilibrium);
     let texts = Harness::new(1.0).settle(&mut app);
     assert!(has(&texts, "At end of run"), "{:?}", names(&texts));
     assert!(!has(&texts, "At report request"));
+    app.choose_report_source(Source::AtEndOfRun);
     app.generate_report();
     assert_eq!(
         app.last_report().unwrap().reading.source,
@@ -370,4 +378,69 @@ fn a_report_needs_a_name_in_the_name_row() {
     assert!(!app.can_report());
     assert!(app.request_report(now).is_err());
     assert!(app.report_dialog().is_none());
+}
+
+/// The probe is removed from the sample after equilibrium: 10 minutes at 0.7500 Aw, then
+/// 0.2500 Aw.
+#[test]
+fn a_reading_far_from_equilibrium_is_not_reported_as_equilibrium() {
+    use water_activity::app::Status;
+
+    let mut app = WaterActivityApp::new();
+    app.apply(Update::Status(LinkStatus::Open {
+        path: "/dev/ttyUSB0".to_owned(),
+    }));
+    let start = Instant::now();
+    app.start_run(Run::start(
+        start,
+        Local::now().fixed_offset(),
+        Duration::from_secs(1),
+    ))
+    .unwrap();
+    app.advance_clock(Duration::from_secs(660));
+    for s in 0..=660 {
+        let aw = if s < 600 { "0.7500" } else { "0.2500" };
+        app.apply(Update::Sample(Sample {
+            at: start + Duration::from_secs(s),
+            reading: reading(aw, "25.00"),
+        }));
+    }
+    let first = Duration::from_secs(420);
+    assert_eq!(app.status(), Status::EquilibriumDrifting(first));
+    assert_eq!(
+        app.status().text(),
+        "Equilibrium reached at 07:00, now drifting"
+    );
+
+    app.complete_measurement().unwrap();
+    app.session_mut().set_name("Removed").unwrap();
+    let now = app.now();
+    app.request_report(now).unwrap();
+    app.generate_report();
+    let report = app.last_report().unwrap();
+    assert_eq!(report.reading.aw.to_string(), "0.7500");
+    assert_eq!(report.outcome.text(), "Equilibrium reached");
+
+    // The first chooser was canceled.
+    app.poll_file_dialog();
+    app.request_report(now).unwrap();
+    app.choose_report_source(Source::AtReportRequest);
+    app.generate_report();
+    let report = app.last_report().unwrap();
+    assert_eq!(report.reading.aw.to_string(), "0.2500");
+    assert_eq!(
+        report.outcome.text(),
+        "Equilibrium reached at 07:00, reading taken at 11:00"
+    );
+}
+
+#[test]
+fn the_choices_have_names_for_a_screen_reader() {
+    let harness = Harness::new(1.0);
+    harness.ctx.enable_accesskit();
+    let (mut app, now) = naming_with_drift();
+    app.request_report(now).unwrap();
+    harness.settle(&mut app);
+    let names = harness.radio_names(&mut app);
+    assert_eq!(names, ["At equilibrium", "At report request"]);
 }

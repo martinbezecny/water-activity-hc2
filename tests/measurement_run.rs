@@ -385,3 +385,109 @@ fn a_sample_without_a_serial_does_not_resume_a_bound_run() {
     assert_eq!(reloaded.samples[1].elapsed, ms(3000));
     assert_eq!(reloaded.gaps[0].end, Some(ms(3000)));
 }
+
+fn suspended(clock: &Clock, ms: u64, total: u64) -> Update {
+    Update::Suspended {
+        at: clock.at(ms),
+        total: Duration::from_secs(total),
+    }
+}
+
+/// `Instant` stands still during a suspend, so the next sample is one second later on
+/// that clock.
+#[test]
+fn a_suspend_is_a_gap_with_its_real_length_and_restarts_the_window() {
+    let clock = Clock(Instant::now());
+    // The computer was suspended for 100 s before the start of the run.
+    let mut run = new_run(&clock).with_suspended_total(Duration::from_secs(100));
+    for second in 0..=400 {
+        run.record(&clock.sample(second * 1000, 0)).unwrap();
+    }
+    assert!(run.stability().eligible_since.is_some());
+    assert_eq!(run.first_equilibrium(), None);
+
+    run.record(&suspended(&clock, 400_500, 100 + 7200)).unwrap();
+    assert_eq!(run.elapsed_at(clock.at(400_500)), ms(400_500 + 7_200_000));
+    run.record(&clock.sample(401_000, 0)).unwrap();
+    assert_eq!(
+        run.gaps(),
+        [Gap {
+            start: ms(400_000),
+            end: Some(ms(401_000 + 7_200_000)),
+            cause: GapCause::Suspended,
+        }]
+    );
+    assert_eq!(run.stability().eligible_since, None);
+    for second in 402..=821 {
+        run.record(&clock.sample(second * 1000, 0)).unwrap();
+    }
+    // 7 minutes after the suspend, not after the start.
+    let first = run.first_equilibrium().unwrap();
+    assert_eq!(first.elapsed, ms(821_000 + 7_200_000));
+
+    let saved = run.snapshot("x", clock.at(822_000));
+    let reloaded =
+        water_activity::storage::from_json(&water_activity::storage::to_json(&saved)).unwrap();
+    assert_eq!(reloaded.gaps, saved.gaps);
+    assert_eq!(reloaded.first_equilibrium, saved.first_equilibrium);
+    assert_eq!(
+        reloaded.marker_check,
+        water_activity::measurement::MarkerCheck::Confirmed
+    );
+}
+
+#[test]
+fn a_suspend_in_an_open_gap_makes_it_longer_and_one_before_the_start_is_ignored() {
+    let clock = Clock(Instant::now());
+    let mut run = new_run(&clock).with_suspended_total(Duration::from_secs(100));
+    run.record(&clock.sample(0, 0)).unwrap();
+    // The worker reports a suspend from before the start late.
+    run.record(&suspended(&clock, 500, 100)).unwrap();
+    assert!(run.gaps().is_empty());
+    assert_eq!(run.suspended(), Duration::ZERO);
+
+    run.record(&clock.lost(1000)).unwrap();
+    run.record(&suspended(&clock, 2000, 160)).unwrap();
+    run.record(&clock.sample(3000, 1)).unwrap();
+    assert_eq!(
+        run.gaps(),
+        [Gap {
+            start: ms(1000),
+            end: Some(ms(63_000)),
+            cause: GapCause::Disconnected("I/O error".to_owned()),
+        }]
+    );
+}
+
+#[test]
+fn a_run_with_unidentified_samples_does_not_take_a_later_serial() {
+    let clock = Clock(Instant::now());
+    let mut run = new_run(&clock);
+    let mut anonymous = reading(0);
+    anonymous.probe_serial = None;
+    let anonymous = |ms: u64| {
+        Update::Sample(Sample {
+            at: clock.at(ms),
+            reading: anonymous.clone(),
+        })
+    };
+    run.record(&anonymous(0)).unwrap();
+    run.record(&clock.lost(1000)).unwrap();
+    let error = run.record(&from_probe(&clock, 2000, 1, "B-2")).unwrap_err();
+    assert_eq!(
+        error,
+        RecordError::UnidentifiedRun {
+            sample: "B-2".to_owned()
+        }
+    );
+    assert!(error.to_string().contains("start a new measurement"));
+    assert!(run.open_gap().is_some());
+    let snapshot = run.snapshot("x", clock.at(2500));
+    assert_eq!(snapshot.samples.len(), 1);
+    assert_eq!(snapshot.probe_serial, None);
+
+    // Samples without a serial continue the run.
+    run.record(&anonymous(3000)).unwrap();
+    assert_eq!(run.samples().len(), 2);
+    assert!(run.open_gap().is_none());
+}
